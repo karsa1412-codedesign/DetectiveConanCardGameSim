@@ -21,6 +21,8 @@ from PySide6.QtWidgets import QAbstractButton, QPushButton, QWidget
 REF_W, REF_H = 1280, 820
 ORO = QColor("#d9a845")
 CARTA = 88 / 63                 # alto / ancho de una carta de TCG
+VELO_OSCURO = 115               # capa negra sobre los botones de letra blanca (0-255)
+VELO_SUAVE = 30                 # capa negra sobre los de letra negra
 
 COLORES = {"verde": QColor("#56ad5e"), "blanco": QColor("#ffffff"), "rojo": QColor("#d8463c"),
            "amarillo": QColor("#ffdc55"), "marron": QColor("#9a6640")}
@@ -123,8 +125,17 @@ class BotonForma(QAbstractButton):
         tex = self.menu.texturas.de(self.color)
         p.drawPixmap(QRectF(self.rect()), tex, QRectF(0, 0, min(tex.width(), self.width() * 1.6),
                                                        min(tex.height(), self.height() * 1.6)))
+        # capa de oscuridad sobre el adoquín para que el título se lea bien
+        if self.letra.lightness() > 128:
+            p.fillRect(self.rect(), QColor(0, 0, 0, VELO_OSCURO))
+        else:
+            # letra negra (blanco y amarillo): se suaviza el dibujo de las juntas y se oscurece un poco
+            suave = QColor(self.color)
+            suave.setAlpha(120)
+            p.fillRect(self.rect(), suave)
+            p.fillRect(self.rect(), QColor(0, 0, 0, VELO_SUAVE))
         if self.encima:
-            p.fillRect(self.rect(), QColor(255, 255, 255, 45))
+            p.fillRect(self.rect(), QColor(255, 255, 255, 35))
         if self.oscuro:
             p.fillRect(self.rect(), QColor(0, 0, 0, 120))
         elif not self.isEnabled():
