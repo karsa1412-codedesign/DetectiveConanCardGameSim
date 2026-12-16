@@ -55,6 +55,12 @@ EV_ACCION_CASO = "accion_caso"
 EV_RIVAL_RETIRADO = "rival_retirado"
 EV_CONTACTO_MAYOR = "contacto_mayor"
 EV_ENTRA = "entra"                 # un Personaje entra en escena
+EV_OBJETIVO = "objetivo"           # un Personaje es elegido como objetivo de una Acción
+EV_PRUEBA_PERDIDA = "prueba_perdida"  # un jugador pierde una Prueba
+EV_PISTA = "pista"                 # un jugador juega una carta con Siguiente pista
+EV_DECLARA = "declara"             # un Personaje usa una habilidad 【宣言】
+EV_DISFRAZ = "disfraz_usado"       # un Personaje entra con 【変装】
+EV_FIN_ACCION = "fin_accion"       # termina la Acción de un Personaje
 EV_RETIRADO = "retirado"           # un Personaje sale de escena a la zona de retiradas
 EV_PRUEBA_ACCION = "prueba_accion"  # gana una Prueba con Acción [Caso]
 EV_PRUEBA = "prueba"               # un jugador gana una Prueba
@@ -182,6 +188,7 @@ _FILTRO_TOKENS = [
     (r"レベル(\d+)の", lambda m, f: f.__setitem__("niveles", [int(m.group(1))])),
     (r"自分のFILEエリアの枚数以下のレベルの", lambda m, f: f.__setitem__("nivel_max_file", True)),
     (r"発見されたカードのレベルの合計以下のレベルの", lambda m, f: f.__setitem__("nivel_max_descubiertas", True)),
+    (r"(?:その|リムーブした)カードのレベル以下のレベルの", lambda m, f: f.__setitem__("nivel_max_ultima", True)),
     (r"このキャラのAP以下のAPの", lambda m, f: f.__setitem__("ap_max_esta", True)),
     (r"AP(\d+)以下の", lambda m, f: f.__setitem__("ap_max", int(m.group(1)))),
     (r"AP(\d+)以上の", lambda m, f: f.__setitem__("ap_min", int(m.group(1)))),
@@ -314,6 +321,14 @@ def _verbo(v: str) -> dict | None:
     m = re.fullmatch(r"(?:ターン終了時まで)?((?:〚[^〛]*〛)+)と「(.+)」を与える", v)
     if m and m.group(2) in MARCAS and _claves(m.group(1)):
         return {"accion": "dar_claves", "claves": _claves(m.group(1)), "marca": MARCAS[m.group(2)], "hasta": "turno"}
+    m = re.fullmatch(r"このキャラにセットされている裏向きのカードを(\d+)枚移す", v)
+    if m:
+        return {"accion": "mover_debajo", "n": int(m.group(1))}
+    if v in ("デッキの上か下に移す", "デッキの上か下に置く"):
+        return {"accion": "arriba_o_fondo"}
+    m = re.fullmatch(r"(?:ターン終了時まで)?元のLPを(\d+)にする", v)
+    if m:
+        return {"accion": "lp_base", "valor": int(m.group(1))}
     m = re.fullmatch(r"アクション終了時まで(AP|LP)([+-])(\d+)する", v)
     if m:
         return {"accion": "mod", "campo": m.group(1).lower(), "hasta": "contacto",
@@ -494,6 +509,11 @@ def _frase(s: str) -> list[dict] | None:
             for p in pasos:
                 p.setdefault("si", []).append(cond)
             return pasos
+    m = re.fullmatch(r"カードを手札に加え、(.+)", s)        # «(si) has añadido la carta, …»
+    if m:
+        pasos = _frase(m.group(1))
+        if pasos is not None:
+            return [dict(p, si=list(p.get("si", [])) + [("hecho",)]) for p in pasos]
     # «<zona><filtro>1枚につき、<efecto>»: el efecto se multiplica por cuántas haya
     m = re.fullmatch(r"(.+?)(\d+)枚につき、(.+)", s)
     if m:
@@ -627,6 +647,10 @@ def _p_simple(s: str):
         (r"公開したカードがそれ以外の場合、(スリープ状態で)?登場させる",
          lambda m: [{"op": "revelada_destino", "destino": "entrar", "otra": True, "dormido": bool(m.group(1))}]),
         (r"〚捜査\s*(\d+)〛する", lambda m: [{"op": "investigar", "n": int(m.group(1))}]),
+        (r"コンタクト中のすべてのキャラを(リムーブする|スリープさせる|スタンさせる)",
+         lambda m: [{"op": "todas", "lado": "ambos", "filtro": {"tipo": "personaje", "en_accion": True},
+                     **_verbo(m.group(1))}]),
+        (r"相手はこのアクションによって証拠を得られない", lambda m: [{"op": "anular_prueba_accion"}]),
         (r"(キャラの)?カード名を1つ指定する",
          lambda m: [{"op": "declarar_nombre", "clase": "personaje" if m.group(1) else "nombre"}]),
         (r"〚特徴〛を1つ指定する", lambda m: [{"op": "declarar_nombre", "clase": "rasgo"}]),
@@ -785,6 +809,14 @@ def frases(texto: str) -> list[str]:
 def _efecto(texto: str) -> list[dict]:
     """Texto de efecto completo → pasos (lo no entendido, como paso manual)."""
     pasos: list[dict] = []
+    i = texto.find("以下から")
+    if i > 0 and re.match(r"以下から\d+つ選んで行う", texto[i:]):
+        previo = texto[:i].rstrip("、")
+        for viejo, nuevo in _ENLACES:
+            if previo.endswith(viejo):
+                previo = previo[:-len(viejo)] + nuevo
+                break
+        return _efecto(previo) + _efecto(texto[i:])
     m = re.match(r"以下から(\d+)つ選んで行う。?(?:(.+?)場合、代わりに(?:\d+)つとも行う。?)?(.*)", texto, re.S)
     if m:
         ramas = [r.strip() for r in re.split(r"・", re.sub(r"[(（]上から順に行う[)）]", "", m.group(3))) if r.strip()]
@@ -946,6 +978,33 @@ def _disparo_generico(texto: str):
         suj = {"esta": True} if m.group(1) == "このキャラ" else _sujeto(m.group(1))
         if suj is not None:
             return EV_PRUEBA_ACCION, suj, m.group(3)
+    m = re.match(r"相手の現場にいるキャラが(このキャラ|自分の現場にいる(.+?))を指定してアクションしたとき、(.*)", texto, re.S)
+    if m:
+        suj = {"esta": True} if m.group(1) == "このキャラ" else _sujeto(m.group(1))
+        if suj is not None:
+            return EV_OBJETIVO, suj, m.group(3)
+    m = re.match(r"(自分|相手)の証拠がリムーブされたとき、(.*)", texto, re.S)
+    if m:
+        return EV_PRUEBA_PERDIDA, {"jugador": "propio" if m.group(1) == "自分" else "rival"}, m.group(2)
+    m = re.match(r"自分がネクストヒントで手札を使用したとき、(.*)", texto, re.S)
+    if m:
+        return EV_PISTA, {"jugador": "propio"}, m.group(1)
+    m = re.match(r"(.+?)が【宣言】能力を使用したとき、(.*)", texto, re.S)
+    if m:
+        suj = _sujeto(m.group(1))
+        if suj is not None:
+            return EV_DECLARA, suj, m.group(2)
+    m = re.match(r"(このキャラ以外の)?キャラが【変装】したとき、(.*)", texto, re.S)
+    if m:
+        return EV_DISFRAZ, {"lado": "propio", "filtro": {"tipo": "personaje"}, "excluir": bool(m.group(1))}, m.group(2)
+    m = re.match(r"このキャラのアクション終了時、(.*)", texto, re.S)
+    if m:
+        return EV_FIN_ACCION, {"esta": True}, m.group(1)
+    m = re.match(r"(このキャラ|自分の現場にいる(.+?))のコンタクト中に自分が【カットイン】を使用したとき、(.*)", texto, re.S)
+    if m:
+        suj = {"esta": True} if m.group(1) == "このキャラ" else _sujeto(m.group(1))
+        if suj is not None:
+            return EV_IRRUPCION, dict(suj, jugador_contacto=True), m.group(3)
     m = re.match(r"(自分|相手)が証拠を得たとき、(.*)", texto, re.S)
     if m:
         return EV_PRUEBA, {"jugador": "propio" if m.group(1) == "自分" else "rival"}, m.group(2)
@@ -965,6 +1024,9 @@ def interpretar_linea(linea: str, indice: int, tipo_carta: str) -> Habilidad:
     t = linea.strip()
     # Casos que cambian el «事件解決» del Compañero por «証拠隠滅»: ganar igualmente al Resolver
     # con las Pruebas necesarias; el motor lo trata como la Resolución normal (p. 14).
+    if "はデッキに何枚でも入れることができる" in t:
+        h.clase = NUCLEO          # regla de construcción de mazos: la aplica el editor de mazos
+        return h
     if tipo_carta == "caso" and ("【事件解決】能力を以下の能力に書き換える" in t or "【証拠隠滅】" in t):
         h.clase = NUCLEO
         return h
@@ -1061,6 +1123,17 @@ def _continua(texto: str) -> list | None:
             if resto is None:
                 return None
             return [dict(r, si=list(r.get("si", [])) + [cond]) for r in resto]
+    m = re.fullmatch(r"(.+?)(\d+)枚につき、このキャラを(AP|LP)([+-])(\d+)する", texto)
+    if m:
+        (zona, lado), resto = _zona(m.group(1))
+        f = filtro(resto)
+        if f is None:
+            return None
+        if f.get("tipo") == "carta" and zona == "escena":
+            f["tipo"] = "personaje"
+        return [{"op": "mod_esta", "campo": m.group(3).lower(),
+                 "valor": int(m.group(5)) * (1 if m.group(4) == "+" else -1),
+                 "por": {"zona": (zona, lado), "filtro": f, "cada": int(m.group(2))}}]
     partes = [p for p in re.split(r"、|。", texto) if p]
     for p in partes:
         m = re.fullmatch(r"(AP|LP)([+-])(\d+)", p)
@@ -1123,6 +1196,42 @@ def _continua(texto: str) -> list | None:
         if m:
             out.append({"op": "rasgos_esta", "rasgos": re.findall(r"［([^］]*)］", m.group(1))})
             continue
+        if re.fullmatch(r"(?:ネクストヒントで)?手札から使用する場合、このキャラは事件カードの色を無視できる", p):
+            out.append({"op": "ignora_color"})
+            continue
+        if p in ("このキャラは相手のイベントの効果によってリムーブされない",):
+            out.append({"op": "inmune_evento_rival"})
+            continue
+        if p in ("相手はイベントの効果によってこのキャラを選べる場合、必ず選ぶ",):
+            out.append({"op": "senuelo_evento"})
+            continue
+        if p in ("相手の現場にいるキャラはこのキャラを指定してアクションできない",):
+            out.append({"op": "no_objetivo"})
+            continue
+        if p in ("このキャラはアクションできず", "このキャラはアクションできない"):
+            out.append({"op": "sin_accion"})
+            continue
+        if p in ("ガードできない", "このキャラはガードできない"):
+            out.append({"op": "sin_guardia"})
+            continue
+        m = re.fullmatch(r"相手は自分の現場にいる(.+?)を指定してアクションできない", p)
+        if m and filtro(m.group(1)) is not None:
+            out.append({"op": "marca_aura", "marca": "no_objetivo", "lado": "propio", "filtro": filtro(m.group(1))})
+            continue
+        m = re.fullmatch(r"相手の現場にいる(.+?)はオートフェイズにアクティブにならない", p)
+        if m and filtro(m.group(1)) is not None:
+            out.append({"op": "marca_aura", "marca": "no_reactivar", "lado": "rival", "filtro": filtro(m.group(1))})
+            continue
+        m = re.fullmatch(r"(.+?)(\d+)枚につき、このキャラを(AP|LP)([+-])(\d+)する", p)
+        if m:
+            (zona, lado), resto = _zona(m.group(1))
+            f = filtro(resto)
+            if f is None:
+                return None
+            out.append({"op": "mod_esta", "campo": m.group(3).lower(),
+                        "valor": int(m.group(5)) * (1 if m.group(4) == "+" else -1),
+                        "por": {"zona": (zona, lado), "filtro": f, "cada": int(m.group(2))}})
+            continue
         m = re.fullmatch(r"このキャラは相手の現場にいる(.+?)を指定してアクションできる", p)
         if m:
             f = filtro(m.group(1))
@@ -1159,7 +1268,9 @@ def _irrupcion(h: Habilidad, texto: str) -> Habilidad:
         return h
     m = re.match(r"AP\+(\d+)", texto)
     if not m:
-        h.clase = INFO
+        # Irrupción cuyo efecto no es AP (p. ej. «カードを2枚引き、…»): suma 0 y aplica su texto
+        h.irrupcion = {"ap": 0}
+        h.pasos = _efecto(texto)
         return h
     h.irrupcion = {"ap": int(m.group(1))}
     resto = texto[m.end():].lstrip("、")
@@ -1183,11 +1294,13 @@ def _irrupcion(h: Habilidad, texto: str) -> Habilidad:
 
 def _p_esta(s: str):
     """«(ターン終了時まで)このキャラを<verbo>» / «そのキャラ…» con cualquier verbo conocido."""
-    m = re.fullmatch(r"((?:相手の)?ターン終了時まで|アクション終了時まで)?(この|その)キャラ(?:を|に|は)(.+)", s)
+    m = re.fullmatch(r"((?:相手の)?ターン終了時まで|アクション終了時まで|(?:その|この)コンタクト中、)?(この|その)キャラ(?:を|に|は)(.+)", s)
     if not m:
         return None
     hasta = m.group(1) or ""
     resto = m.group(3)
+    if hasta.endswith("コンタクト中、"):
+        hasta = "アクション終了時まで"        # dura lo que el Contacto
     v = _verbo(hasta + resto) or _verbo(resto)
     if v is None:
         mm = re.fullmatch(r"「(.+)」を持つ", resto)

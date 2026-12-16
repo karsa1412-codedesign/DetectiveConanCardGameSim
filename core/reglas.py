@@ -180,6 +180,9 @@ class Motor(EfectosMixin):
     def _color_ok(self, j: Jugador, c: Carta) -> bool:
         """p. 12: la carta debe compartir color con tu Caso; una de dos colores, ambos."""
         colores = set(c.defn.colores)
+        if any(h.clase == H.CONTINUA and any(op["op"] == "ignora_color" for op in h.continuas)
+               for h in H.habilidades(c.defn)):
+            return True        # «手札から使用する場合、このキャラは事件カードの色を無視できる»
         return bool(colores) and colores <= set(j.caso.defn.colores)
 
     def _retirar_de_escena(self, c: Carta):
@@ -274,8 +277,10 @@ class Motor(EfectosMixin):
         if j.companero_en_file:
             j.companero_en_file = False
         j.companero.estado = ACTIVO
+        self._recalcular()
         for c in j.escena:
-            self._activar(c)
+            if not c.marca("no_reactivar"):
+                self._activar(c)
         self._robar(j, 1)
         for _ in range(1 if p.turno == 1 else 2):
             if p.ganador is not None:
@@ -441,6 +446,8 @@ class Motor(EfectosMixin):
 
     def _objetivo_valido(self, atacante: Carta, t: Carta) -> bool:
         """p. 16: se elige un Personaje rival dormido o aturdido (o el que permita una habilidad)."""
+        if t.marca("no_objetivo"):
+            return False
         if t.estado in (DORMIDO, ATURDIDO) or atacante.marca("objetivo_activos"):
             return True
         return any(self._encaja(t, f, atacante, atacante.dueno, {}) for f in self.objetivos_extra(atacante))
@@ -470,7 +477,7 @@ class Motor(EfectosMixin):
         return self._bloqueado(j, "irrupcion") or any(c.marca("sin_irrupcion_rival") for c in rival.escena)
 
     def _puede_atacar(self, c: Carta, personaje: bool) -> bool:
-        if c.estado != ACTIVO:
+        if c.estado != ACTIVO or c.marca("sin_accion"):
             return False
         if not self._recien_llegado(c):
             return True
@@ -552,6 +559,7 @@ class Motor(EfectosMixin):
             j.mano.append(c)
             raise
         self.p.pendiente = None
+        self._emitir(H.EV_PISTA, c, j.idx)
 
     def _companero_listo(self, j: Jugador):
         if j.companero_en_file:
@@ -658,6 +666,8 @@ class Motor(EfectosMixin):
         self._disparar(H.DISPARO, c, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE)
         for ev in (H.EV_ACCION, H.EV_DEDUCE_O_ACCION, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE):
             self._emitir(ev, c)
+        if a.objetivo is not None:
+            self._emitir(H.EV_OBJETIVO, self.p.carta(a.objetivo))
         guardias = [x for x in self._guardias(rival) if x.uid != a.objetivo]
         if guardias and not self.tiene(c, BALA):
             self._esperar(Pendiente("guardia", rival.idx, {"atacante": c.uid, "objetivo": a.objetivo}))
@@ -695,17 +705,22 @@ class Motor(EfectosMixin):
         if rival.pruebas:
             quitada = rival.pruebas.pop()
             rival.descarte.append(quitada)
+            self._emitir(H.EV_PRUEBA_PERDIDA, None, rival.idx)
             self._log(f"Jugador {rival.idx + 1} pierde 1 Prueba ({self.nombre(quitada)}).")
             if any(h.clase == H.INSPIRACION for h in H.habilidades(quitada.defn)):
                 self._log(f"¡Inspiración de {self.nombre(quitada)}! Su dueño decide si la aplica.")
-                self._disparar(H.INSPIRACION, quitada, opcional=True)
+                self._disparar(H.INSPIRACION, quitada, ctx={"atacante": atacante.uid}, opcional=True)
             elif quitada.defn.inspiracion:
                 self._log(f"¡Inspiración de {self.nombre(quitada)}! Su dueño puede aplicar el efecto (manual).")
         antes = len(j.pruebas)
         self._ganar_pruebas(j, 1)
         if len(j.pruebas) > antes:
+            for d in self.p.cola:        # para «相手はこのアクションによって証拠を得られない»
+                if d.ctx.get("atacante") == atacante.uid:
+                    d.ctx["prueba_ganada"] = j.pruebas[-1].uid
             self._disparar(H.DISPARO, atacante, H.EV_PRUEBA_ACCION)
             self._emitir(H.EV_PRUEBA_ACCION, atacante)
+        self._emitir(H.EV_FIN_ACCION, atacante)
 
     def _iniciar_contacto(self, atacante: Carta, defensor: Carta):
         a_j, d_j = atacante.dueno, defensor.dueno
@@ -761,6 +776,7 @@ class Motor(EfectosMixin):
                     ct.defensor = c.uid
                 self._log(f"Disfraz: {self.nombre(c)} sustituye a {self.nombre(mio)} (AP {c.ap}).")
                 self._disparar(H.ENTRADA_DISFRAZ, c)
+                self._emitir(H.EV_DISFRAZ, c)
             else:
                 raise ReglaError("Modo de Contacto desconocido.")
             ct.actuo[j.idx] = True
@@ -795,6 +811,8 @@ class Motor(EfectosMixin):
                 self._disparar(H.DISPARO, x, H.EV_RIVAL_RETIRADO)
         else:
             self._log("No ocurre nada.")
+        if atk in self.j(atk.dueno).escena:
+            self._emitir(H.EV_FIN_ACCION, atk)
         for c in (atk, dfn):
             c.mods = [m for m in c.mods if m.hasta != HASTA_CONTACTO]
 
