@@ -45,6 +45,23 @@ ESPECIALES = [
           texto="【宣言】【スリープ】：AP5000以下のキャラを1枚まで選び、リムーブする。"
                 "この能力は自分の現場に〚特徴［警察］〛のキャラが2枚以上いる場合に宣言できる。"),
 ]
+ESPECIALES += [
+    # dos efectos en una frase («…し、…»)
+    carta("Z01", nombre="探偵カッパ", nivel=1, ap=1000,
+          texto="【登場時】カードを1枚引き、ターン終了時までこのキャラをAP＋2000する。"),
+    # disparo genérico: otro Personaje propio hace Acción
+    carta("Z02", nombre="探偵ラムダ", nivel=1, ap=1000, rasgos=["警察"],
+          texto="【ターン1】自分の現場にいる〚特徴［警察］〛のキャラがアクションしたとき、カードを1枚引く。"),
+    # 〚捜査〛 y condición sobre lo descubierto
+    carta("Z03", nombre="探偵ミュー", nivel=1, ap=1000,
+          texto="【登場時】〚捜査2〛する。レベル1以上のカードが発見された場合、カードを1枚引く。"),
+    # Evento con condición para usarse
+    carta("Z04", nombre="謎の暗号", tipo="evento", nivel=1,
+          texto="このイベントは自分の事件が解決編の場合に使用できる。カードを2枚引く。"),
+    # retirar cartas fijadas bajo un Personaje
+    carta("Z05", nombre="探偵ニュー", nivel=1, ap=1000,
+          texto="【登場時】自分か相手の現場にいるキャラに裏向きでセットされているカードを1枚まで選び、リムーブする。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -282,3 +299,52 @@ def test_provocar_obliga_a_elegirlo_hasta_el_fin_del_turno_rival():
         m.aplicar(A.Atacar(1, at.uid, None))
     m.aplicar(A.FinTurno(1))
     assert not se.marca("provocar")
+
+
+def test_frase_compuesta_y_disparo_generico():
+    h = H.habilidades(CAT["Z01"])[0]
+    assert h.automatica and [p["op"] for p in h.pasos] == ["robar", "esta"]
+    h = H.habilidades(CAT["Z02"])[0]
+    assert h.clase == H.DISPARO and h.evento == H.EV_ACCION and h.sujeto["lado"] == "propio"
+    m = partida()
+    dar(m, 0, "Z02", "escena")
+    at = dar(m, 0, "X02", "escena")               # rasgo 警察
+    dar(m, 1, "R01", "pruebas")
+    m.j(1).escena.clear()
+    mano = len(m.j(0).mano)
+    m.aplicar(A.Atacar(0, at.uid, None))
+    assert len(m.j(0).mano) == mano + 1            # robó por la Acción de otro Personaje 警察
+
+
+def test_investigar_y_condicion_sobre_lo_descubierto():
+    m = partida()
+    c = dar(m, 0, "Z03")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    arriba = [x.uid for x in m.j(1).mazo[-2:]]
+    mano = len(m.j(0).mano)
+    m.aplicar(A.JugarCarta(0, c.uid))
+    assert [x.uid for x in m.j(1).mazo[:2]] == list(reversed(arriba)) or set(
+        x.uid for x in m.j(1).mazo[:2]) == set(arriba)   # las investigadas van abajo
+    assert len(m.j(0).mano) == mano       # −1 jugada +1 robada (todas las cartas son de nivel ≥ 1)
+
+
+def test_evento_con_condicion_de_uso():
+    m = partida()
+    ev = dar(m, 0, "Z04")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    assert not any(isinstance(a, A.JugarCarta) and a.uid == ev.uid for a in m.legales())
+    m.j(0).caso_resuelto = True
+    assert any(isinstance(a, A.JugarCarta) and a.uid == ev.uid for a in m.legales())
+
+
+def test_retirar_carta_fijada_bajo_un_personaje():
+    m = partida()
+    rival = dar(m, 1, "R03", "escena")
+    fijada = m.j(1).mazo.pop()
+    rival.debajo.append(fijada)
+    c = dar(m, 0, "Z05")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    m.aplicar(A.JugarCarta(0, c.uid))
+    assert m.p.pendiente.datos["opciones"] == [fijada.uid]
+    m.aplicar(A.Elegir(0, (fijada.uid,)))
+    assert not rival.debajo and fijada in m.j(1).descarte
