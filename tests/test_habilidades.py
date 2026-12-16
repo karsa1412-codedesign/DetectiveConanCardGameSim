@@ -74,6 +74,14 @@ ESPECIALES += [
           texto="自分の能力や効果によって相手の現場にいるキャラをリムーブしたとき、カードを1枚引く。"),
     carta("Z09", nombre="探偵パイ", nivel=1, ap=1000, texto="現場にいるこのキャラは〚カード名［探偵アルファ］〛としても扱う。"),
 ]
+ESPECIALES += [
+    carta("Z10", nombre="探偵ロー", nivel=1, ap=1000,
+          texto="【登場時】自分の現場にいるキャラを1枚まで選び、ターン終了時まで「このキャラがアクションしたとき、カードを1枚引く。」を与える。"),
+    carta("Z11", nombre="探偵シグマ", nivel=1, ap=1000,
+          texto="【登場時】キャラを1枚まで選び、スリープさせるか、ターン終了時までAP+1000する。"),
+    carta("Z12", nombre="探偵タウ", nivel=1, ap=1000,
+          texto="自分のターンのメインフェイズ開始時、カードを1枚引く。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -416,3 +424,37 @@ def test_disparo_al_retirar_con_un_efecto_propio_y_alias_de_nombre():
     p = dar(m2, 0, "Z09", "escena")
     m2._recalcular()
     assert m2._encaja(p, {"nombres": ["探偵アルファ"], "tipo": "personaje"}, None, 0, {})
+
+
+def test_habilidad_dada_a_otra_carta_se_dispara_y_caduca():
+    m = partida()
+    at = dar(m, 0, "R10", "escena")
+    c = dar(m, 0, "Z10")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    m.aplicar(A.JugarCarta(0, c.uid))
+    m.aplicar(A.Elegir(0, (at.uid,)))
+    dar(m, 1, "R01", "pruebas")
+    m.j(1).escena.clear()
+    mano = len(m.j(0).mano)
+    m.aplicar(A.Atacar(0, at.uid, None))
+    assert len(m.j(0).mano) == mano + 1
+    m.aplicar(A.FinTurno(0))
+    assert not any(x.campo == "hab" for x in at.mods)
+
+
+def test_elegir_entre_dos_efectos_y_disparo_al_empezar_la_fase_principal():
+    m = partida()
+    rival = dar(m, 1, "R02", "escena")
+    c = dar(m, 0, "Z11")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    m.aplicar(A.JugarCarta(0, c.uid))
+    m.aplicar(A.Elegir(0, (rival.uid,)))
+    assert m.p.pendiente.datos["modo"] == "opcion" and len(m.p.pendiente.datos["opciones"]) == 2
+    m.aplicar(A.Elegir(0, (), 0))
+    assert rival.estado == DORMIDO
+    m2 = partida()
+    dar(m2, 1, "Z12", "escena")
+    m2.aplicar(A.FinTurno(0))
+    while m2.p.pendiente is not None and m2.p.pendiente.tipo == "efecto":
+        m2.aplicar(m2.legales()[0])
+    assert any("Se dispara una habilidad" in l for l in m2.p.log[-12:])

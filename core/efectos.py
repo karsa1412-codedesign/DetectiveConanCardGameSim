@@ -36,7 +36,13 @@ class EfectosMixin:
         propias = H.habilidades(c.defn)
         fijadas = tuple(h for d in c.debajo if d.defn.tipo == EVENTO
                         for h in H.habilidades(d.defn) if h.fijada)
-        return tuple(h for h in propias if not h.fijada) + fijadas
+        dadas = []
+        for k, m in enumerate(x for x in c.mods if x.campo == "hab"):
+            h = H.habilidad_dada(m.valor)
+            if h is not None:            # «「…」を与える»: copia con un número de línea propio
+                h = H.copy_hab(h, 100 + k)
+                dadas.append(h)
+        return tuple(h for h in propias if not h.fijada) + fijadas + tuple(dadas)
 
     def hab(self, c: Carta, indice: int) -> H.Habilidad | None:
         for h in self.habs(c):
@@ -140,6 +146,8 @@ class EfectosMixin:
         if "niveles" in f and nivel not in f["niveles"]:
             return False
         if f.get("nivel_max_file") and nivel > self.j(jugador).cartas_file:
+            return False
+        if "clave" in f and not self.tiene(c, f["clave"][0]):
             return False
         if f.get("en_accion") and c.uid not in self._en_accion():
             return False
@@ -246,6 +254,8 @@ class EfectosMixin:
         if tipo == "estado_en_escena":
             lado = j if c[1] == "propio" else r
             return sum(1 for x in lado.escena if x.estado in c[2]) >= c[3]
+        if tipo == "en_zona_companero":
+            return sum(1 for x in j.zona_companero if self._encaja(x, c[1], fuente, jugador, ctx)) >= c[2]
         if tipo == "por_contacto":
             return bool(ctx.get("por_contacto"))
         if tipo == "descubierta":
@@ -620,11 +630,24 @@ class EfectosMixin:
         e.ctx["hecho"] = bool(cartas)
 
     # -- la propia carta
+    def _preguntar_o(self, e, paso, uids):
+        e.ctx["o_verbos"] = (paso, uids)
+        self._pedir(e, e.jugador, {"modo": "opcion", "tras": "o_verbos", "texto": "",
+                                   "opciones": [self._describir_verbo(v) for v in paso["opciones"]]})
+
     def _ef_esta(self, e, paso):
         c = self.p.carta(e.fuente)
+        if paso.get("accion") == "o":
+            self._preguntar_o(e, paso, [c.uid])
+            return
         self._hacer(e, paso, c)
 
     def _ef_ultima(self, e, paso):
+        if paso.get("accion") == "o":
+            uids = e.ctx.get("ultimas") or ([e.ctx["ultima"]] if e.ctx.get("ultima") is not None else [])
+            if uids:
+                self._preguntar_o(e, paso, uids)
+            return
         for u in e.ctx.get("ultimas") or ([e.ctx["ultima"]] if e.ctx.get("ultima") is not None else []):
             self._hacer(e, paso, self.p.carta(u))
 
@@ -642,7 +665,7 @@ class EfectosMixin:
 
     # -- costes
     def _ef_voltear_pruebas(self, e, paso):
-        j = self.j(e.jugador)
+        j = self.j(self._quien(e, paso))
         abajo = [c for c in j.pruebas if not c.boca_arriba]
         if paso.get("o_mas") and len(abajo) > paso["n"]:
             ops = [str(k) for k in range(paso["n"], len(abajo) + 1)]
@@ -921,6 +944,8 @@ class EfectosMixin:
                 cartas = [c for c in j.pruebas if not c.boca_arriba]
             elif zona == "debajo":
                 cartas = [d for x in j.escena for d in x.debajo]
+            elif zona == "debajo_esta":
+                cartas = list(fuente.debajo) if idx == yo else []
             elif zona in ("accion", "contacto"):
                 cartas = [x for x in j.escena if x.uid in self._en_accion()]
             else:
@@ -928,7 +953,7 @@ class EfectosMixin:
             for c in cartas:
                 if idx != yo and c.marca("intocable"):
                     continue    # «相手の能力や効果によって選ばれない»
-                if zona.startswith("pruebas") or zona == "debajo" and paso["filtro"].get("tipo") == "carta" \
+                if zona.startswith("pruebas") or zona in ("debajo", "debajo_esta") and paso["filtro"].get("tipo") == "carta" \
                         or self._encaja(c, paso["filtro"], fuente, yo, e.ctx):
                     if paso.get("accion") == "usar" and c.defn.tipo != EVENTO:
                         continue
@@ -978,6 +1003,11 @@ class EfectosMixin:
         e.ctx["hecho"] = bool(cartas)
         e.ctx["ultima"] = cartas[-1].uid if cartas else None
         e.ctx["ultimas"] = [c.uid for c in cartas]
+        if paso.get("accion") == "o" and cartas:
+            e.ctx["o_verbos"] = (paso, [c.uid for c in cartas])
+            self._pedir(e, e.jugador, {"modo": "opcion", "tras": "o_verbos", "texto": "",
+                                       "opciones": [self._describir_verbo(v) for v in paso["opciones"]]})
+            return
         if paso.get("accion") == "mod_o" and cartas:
             e.ctx["mod_o"] = (paso, [c.uid for c in cartas])
             self._pedir(e, e.jugador, {"modo": "opcion", "tras": "mod_o", "texto": "",
@@ -990,6 +1020,31 @@ class EfectosMixin:
         if e.ctx.get("arriba_o_fondo"):
             self._pedir(e, e.jugador, {"modo": "opcion", "tras": "arriba_o_fondo", "texto": "",
                                        "opciones": ["Arriba del mazo", "Fondo del mazo"]})
+
+    def _describir_verbo(self, v: dict) -> str:
+        nombres = {"dormir": "Dormirla", "aturdir": "Aturdirla", "activar": "Activarla", "retirar": "Retirarla",
+                   "fondo_mazo": "Al fondo del mazo", "a_mano": "A la mano", "entrar": "Ponerla en escena"}
+        if v["accion"] == "dar_claves":
+            return "Darle " + ", ".join(v["claves"])
+        if v["accion"] == "mod":
+            return f"{v['campo'].upper()} {v['valor']:+d}"
+        return nombres.get(v["accion"], v["accion"])
+
+    def _tras_o_verbos(self, e, d, valor):
+        paso, uids = e.ctx.pop("o_verbos")
+        for u in uids:
+            self._hacer(e, paso["opciones"][valor], self.p.carta(u))
+
+    def _hacer_o(self, e, paso, c):
+        pass   # se resuelve en _tras_elegir (pregunta cuál)
+
+    def _ef_perder_pruebas(self, e, paso):
+        j = self.j(e.jugador)
+        for _ in range(min(paso["n"], len(j.pruebas))):
+            c = j.pruebas.pop()
+            c.limpiar()
+            j.descarte.append(c)
+            e.ctx.setdefault("retiradas", []).append(c.uid)
 
     def _tras_arriba_o_fondo(self, e, d, valor):
         for u in e.ctx.pop("arriba_o_fondo", []):
@@ -1127,6 +1182,8 @@ class EfectosMixin:
             c.mods.append(Mod("clave:" + k, v, HASTA_TURNO))
         if paso.get("marca"):
             c.mods.append(Mod("marca:" + paso["marca"], 1, HASTA_TURNO))
+        if paso.get("hab"):
+            c.mods.append(Mod("hab", paso["hab"], HASTA_TURNO))
         self._log(f"{self.nombre(c)} gana: {', '.join(paso['claves'])}.")
 
     def _hacer_mover_debajo(self, e, paso, c):
@@ -1155,11 +1212,35 @@ class EfectosMixin:
             r.mazo.append(c)
             self._log("El rival no gana la Prueba de esta Acción.")
 
+    def _hacer_dar_hab(self, e, paso, c):
+        if self._zona_de(c) != "escena":
+            return
+        hasta = f"fin_turno_de:{self.p.rival(e.jugador)}" if paso.get("hasta") == "turno_rival" else HASTA_TURNO
+        c.mods.append(Mod("hab", paso["texto"], hasta))
+        self._log(f"{self.nombre(c)} gana una habilidad hasta el fin del turno.")
+
     def _hacer_nada(self, e, paso, c):
         pass       # solo se elige; un paso posterior actúa sobre «そのキャラ»
 
+    def _hacer_contacto_con(self, e, paso, c):
+        """«このキャラとのコンタクトを発生させる»: Contacto entre esta carta y la elegida."""
+        yo = self.p.carta(e.fuente)
+        if yo not in self.j(yo.dueno).escena or c not in self.j(c.dueno).escena or self.p.contacto is not None:
+            return
+        self._iniciar_contacto(yo, c)
+
+    def _ef_guardia_obligada(self, e, paso):
+        self.p.usos[("guardia_obligada", self.p.rival(e.jugador))] = 1
+
+    def _ef_ver_pruebas(self, e, paso):
+        j = self.j(e.jugador)
+        self._log("Pruebas de arriba: " + ", ".join(self.nombre(c) for c in j.pruebas[-paso["n"]:]))
+
     def _hacer_marcar(self, e, paso, c):
         if self._zona_de(c) != "escena":
+            return
+        if paso.get("hasta") == "contacto":
+            c.mods.append(Mod("marca:" + paso["marca"], 1, HASTA_CONTACTO))
             return
         hasta = f"fin_turno_de:{self.p.rival(e.jugador)}" if paso.get("hasta") == "turno_rival" else HASTA_TURNO
         c.mods.append(Mod("marca:" + paso["marca"], 1, hasta))
@@ -1404,11 +1485,13 @@ class EfectosMixin:
             for x in lado.escena:
                 if self._encaja(x, op["filtro"], c, j.idx, {}):
                     x.mods.append(Mod("marca:" + op["marca"], 1, HASTA_AURA))
+        elif tipo in ("solo_usar",):
+            pass        # se consulta al jugar cartas (reglas._puede_jugar)
         elif tipo == "alias":
             for n in op["nombres"]:
                 c.mods.append(Mod("alias:" + n, 1, HASTA_AURA))
         elif tipo in ("intocable", "objetivo_extra", "sin_accion_caso", "guardia_dormido", "provocar",
-                      "sin_entrada_disfraz_rival",
+                      "sin_entrada_disfraz_rival", "sin_inspiracion_rival", "sin_prueba_reciclaje_rival",
                       "sin_irrupcion_rival", "entra_dormido", "inmune_evento_rival", "senuelo_evento",
                       "no_objetivo", "sin_accion", "sin_guardia"):
             c.mods.append(Mod("marca:" + tipo, 1, HASTA_AURA))

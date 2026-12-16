@@ -139,7 +139,10 @@ class Motor(EfectosMixin):
         self._log(f"Jugador {j.idx + 1} recicla su descarte como mazo; el rival gana 1 Prueba.")
         rival = self.j(self.p.rival(j.idx))
         rival.rastro_descubierto = True  # 痕跡 (p. 25): el rival ha reciclado
-        self._ganar_pruebas(rival, 1)
+        if any(x.marca("sin_prueba_reciclaje_rival") for x in j.escena):
+            self._log("Un efecto impide que el rival gane la Prueba por el reciclaje.")
+        else:
+            self._ganar_pruebas(rival, 1)
 
     def _robar(self, j: Jugador, n: int):
         for _ in range(n):
@@ -258,6 +261,14 @@ class Motor(EfectosMixin):
             for h in H.habilidades(c.defn):
                 if h.clase == H.EVENTO_EFECTO and not self._cumple(h.declarable_si, j.idx, c, {}):
                     return "No se cumple la condición para usar este Evento."
+        if c.defn.tipo == PERSONAJE:
+            for x in list(j.escena) + [j.caso]:
+                for h in self.habs(x):
+                    if h.clase != H.CONTINUA or not self._cumple(h.condiciones, j.idx, x, {}):
+                        continue
+                    for op in h.continuas:
+                        if op["op"] == "solo_usar" and not self._encaja(c, op["filtro"], x, j.idx, {}):
+                            return "Un efecto solo te deja jugar ciertos Personajes desde la mano."
         return None
 
     # ------------------------------------------------------------ turno
@@ -292,6 +303,8 @@ class Motor(EfectosMixin):
             j.file.append(c)
         if p.ganador is None:
             p.fase = "principal"
+            for c in list(j.escena):
+                self._disparar(H.DISPARO, c, H.EV_INICIO_PRINCIPAL)
 
     def _terminar_turno(self):
         j = self.j(self.p.activo)
@@ -299,6 +312,11 @@ class Motor(EfectosMixin):
         self._log(f"Fin del turno del jugador {j.idx + 1}.")
         for c in list(j.escena):
             self._disparar(H.DISPARO, c, H.EV_FIN_TURNO)
+        for x in self.p.jugadores:
+            for c in list(x.escena):
+                self._disparar(H.DISPARO, c, H.EV_FIN_TURNO_TODOS)
+        for c in list(self.j(self.p.rival(j.idx)).escena):
+            self._disparar(H.DISPARO, c, H.EV_FIN_TURNO_RIVAL)
         if self.efectos_en_curso():
             self.p.diferida = ("fin_turno", None)
         else:
@@ -385,6 +403,8 @@ class Motor(EfectosMixin):
             elif pend.tipo == "guardia":
                 guardias = [c for c in self._guardias(j) if c.uid != pend.datos.get("objetivo")]
                 forzadas = [c for c in guardias if c.marca("debe_guardar")]
+                if not forzadas and guardias and self.p.usos.get(("guardia_obligada", q)):
+                    forzadas = guardias      # «相手はガードできる場合、必ずガードする»
                 if not forzadas:            # «ガードできる場合、必ずガードする»
                     out.append(A.Guardia(q, None))
                 out += [A.Guardia(q, c.uid) for c in (forzadas or guardias)]
@@ -626,6 +646,7 @@ class Motor(EfectosMixin):
         self.p.pendiente = None
         if a.uids:
             self._log(f"Pista falsa: LP −{rebaja} para esta Deducción.")
+            self._emitir(H.EV_PISTA_FALSA, None, a.jugador)
         self._resolver_deduccion(self.j(actor.dueno), actor, rebaja)
 
     def _resolver_deduccion(self, j: Jugador, actor: Carta, rebaja: int):
@@ -681,6 +702,10 @@ class Motor(EfectosMixin):
         if a.uid is None and any(c.marca("debe_guardar") and c.uid != pend.datos.get("objetivo")
                                  for c in self._guardias(rival)):
             raise ReglaError("Un efecto obliga a Guardar con ese Personaje.")
+        if a.uid is None and self.p.usos.get(("guardia_obligada", a.jugador)) and any(
+                c.uid != pend.datos.get("objetivo") for c in self._guardias(rival)):
+            raise ReglaError("Un efecto obliga a Guardar en esta Acción.")
+        self.p.usos.pop(("guardia_obligada", a.jugador), None)
         if a.uid is None:
             self.p.pendiente = None
             self._log("El rival no Guarda.")
@@ -708,7 +733,9 @@ class Motor(EfectosMixin):
             rival.descarte.append(quitada)
             self._emitir(H.EV_PRUEBA_PERDIDA, None, rival.idx)
             self._log(f"Jugador {rival.idx + 1} pierde 1 Prueba ({self.nombre(quitada)}).")
-            if any(h.clase == H.INSPIRACION for h in H.habilidades(quitada.defn)):
+            if any(x.marca("sin_inspiracion_rival") for x in j.escena):
+                self._log("Un efecto impide la Inspiración del rival.")
+            elif any(h.clase == H.INSPIRACION for h in H.habilidades(quitada.defn)):
                 self._log(f"¡Inspiración de {self.nombre(quitada)}! Su dueño decide si la aplica.")
                 self._disparar(H.INSPIRACION, quitada, ctx={"atacante": atacante.uid}, opcional=True)
             elif quitada.defn.inspiracion:
@@ -803,7 +830,9 @@ class Motor(EfectosMixin):
         self.p.pendiente = None
         self.p.contacto = None
         self._log(f"Comparación de AP: {atk.ap} contra {dfn.ap}.")
-        if atk.ap >= dfn.ap:
+        if atk.ap >= dfn.ap and dfn.marca("no_retirable_contacto"):
+            self._log(f"{self.nombre(dfn)} no puede ser retirado por este Contacto.")
+        elif atk.ap >= dfn.ap:
             self._por_contacto = True
             self._retirar_de_escena(dfn)
             self._por_contacto = False
