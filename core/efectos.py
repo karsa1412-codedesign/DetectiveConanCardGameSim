@@ -70,6 +70,9 @@ class EfectosMixin:
     def nombre_ja(self, c: Carta) -> str:
         return c.defn.nombre.get("ja") or c.defn.nombre_en("es")
 
+    def nombres_de(self, c: Carta) -> list:
+        return [self.nombre_ja(c)] + [m.campo[6:] for m in c.mods if m.campo.startswith("alias:")]
+
     @staticmethod
     def _mismo_nombre(nombre: str, buscado: str) -> bool:
         return nombre == buscado or nombre.split("（")[0] == buscado
@@ -119,7 +122,7 @@ class EfectosMixin:
         if f.get("rasgo_declarado") and ctx.get("nombre_declarado") not in self.rasgos(c):
             return False
         if "nombres" in f or "rasgos" in f:
-            ok_n = any(self._mismo_nombre(nombre, n) for n in f.get("nombres", []))
+            ok_n = any(self._mismo_nombre(x, n) for n in f.get("nombres", []) for x in self.nombres_de(c))
             ok_r = any(r in self.rasgos(c) for r in f.get("rasgos", []))
             if not (ok_n or ok_r):
                 return False
@@ -194,7 +197,7 @@ class EfectosMixin:
         if tipo == "caso_solo_colores":
             return set(j.caso.defn.colores) <= set(c[1])
         if tipo == "vinculo":
-            return any(self._mismo_nombre(self.nombre_ja(x), c[1]) for x in j.escena)
+            return any(self._mismo_nombre(n, c[1]) for x in j.escena for n in self.nombres_de(x))
         if tipo == "file":
             return j.cartas_file >= c[1]
         if tipo == "file_max":
@@ -317,6 +320,16 @@ class EfectosMixin:
                 self._log(f"Se dispara una habilidad de {self.nombre(x)}.")
 
     def _sujeto_encaja(self, s: dict, x: Carta, c: Carta | None, jugador: int | None) -> bool:
+        if s.get("dormido") and (c is None or c.estado != DORMIDO):
+            return False
+        if "lado_carta" in s or ("jugador" in s and s.get("esta")):
+            if jugador != x.dueno or c is None:
+                return False
+            if s.get("esta"):
+                return c is x
+            if (c.dueno == x.dueno) != (s["lado_carta"] == "propio"):
+                return False
+            return self._encaja(c, s["filtro"], x, x.dueno, {})
         if s.get("jugador_contacto"):        # «…のコンタクト中に自分が【カットイン】を使用したとき»
             if jugador != x.dueno:
                 return False
@@ -1028,6 +1041,10 @@ class EfectosMixin:
         if c.marca("inmune_evento_rival") and fuente.defn.tipo == EVENTO and fuente.dueno != c.dueno:
             self._log(f"{self.nombre(c)} no puede ser retirado por Eventos del rival.")
             return
+        if c in j.escena:
+            self._retirar_de_escena(c)
+            self._emitir(H.EV_RETIRA_EFECTO, c, e.jugador)
+            return
         e.ctx.setdefault("retiradas", []).append(c.uid)
         if c in j.escena:
             self._retirar_de_escena(c)
@@ -1217,9 +1234,9 @@ class EfectosMixin:
     def _colocar(self, j, c: Carta, dormido: bool):
         c.limpiar()
         c.por_efecto = True
-        self._poner_en_escena(j, c)
         if dormido:
             c.estado = DORMIDO
+        self._poner_en_escena(j, c)
 
     def _usar_evento(self, j, c: Carta):
         """Resuelve el texto de un Evento; después va a la zona de retiradas (o queda fijado)."""
@@ -1387,7 +1404,11 @@ class EfectosMixin:
             for x in lado.escena:
                 if self._encaja(x, op["filtro"], c, j.idx, {}):
                     x.mods.append(Mod("marca:" + op["marca"], 1, HASTA_AURA))
-        elif tipo in ("intocable", "objetivo_extra", "sin_accion_caso", "guardia_dormido",
+        elif tipo == "alias":
+            for n in op["nombres"]:
+                c.mods.append(Mod("alias:" + n, 1, HASTA_AURA))
+        elif tipo in ("intocable", "objetivo_extra", "sin_accion_caso", "guardia_dormido", "provocar",
+                      "sin_entrada_disfraz_rival",
                       "sin_irrupcion_rival", "entra_dormido", "inmune_evento_rival", "senuelo_evento",
                       "no_objetivo", "sin_accion", "sin_guardia"):
             c.mods.append(Mod("marca:" + tipo, 1, HASTA_AURA))

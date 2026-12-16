@@ -693,6 +693,7 @@ class Motor(EfectosMixin):
         self.p.pendiente = None
         self._log(f"{self.nombre(g)} Guarda.")
         self._disparar(H.DISPARO, g, H.EV_GUARDIA)
+        self._emitir(H.EV_GUARDIA, g)
         self._iniciar_contacto(atacante, g)
 
     def _sin_guardia(self, atacante: Carta, objetivo: int | None):
@@ -775,7 +776,8 @@ class Motor(EfectosMixin):
                 else:
                     ct.defensor = c.uid
                 self._log(f"Disfraz: {self.nombre(c)} sustituye a {self.nombre(mio)} (AP {c.ap}).")
-                self._disparar(H.ENTRADA_DISFRAZ, c)
+                if not any(x.marca("sin_entrada_disfraz_rival") for x in self.j(self.p.rival(j.idx)).escena):
+                    self._disparar(H.ENTRADA_DISFRAZ, c)
                 self._emitir(H.EV_DISFRAZ, c)
             else:
                 raise ReglaError("Modo de Contacto desconocido.")

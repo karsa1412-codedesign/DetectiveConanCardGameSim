@@ -67,6 +67,13 @@ ESPECIALES += [
           texto="【登場時】カード名を1つ指定し、自分のデッキのカードを上から3枚見る。その中から指定したカード名のカードを"
                 "1枚まで公開して手札に加え、残りを好きな順番でデッキの下に移す。"),
 ]
+ESPECIALES += [
+    carta("Z07", nombre="探偵クシー", nivel=1, ap=1000,
+          texto="【カットイン】カードを2枚引き、手札を1枚リムーブする。"),
+    carta("Z08", nombre="探偵オミクロン", nivel=1, ap=1000,
+          texto="自分の能力や効果によって相手の現場にいるキャラをリムーブしたとき、カードを1枚引く。"),
+    carta("Z09", nombre="探偵パイ", nivel=1, ap=1000, texto="現場にいるこのキャラは〚カード名［探偵アルファ］〛としても扱う。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -380,3 +387,32 @@ def test_hasta_n_permite_no_elegir_y_opcional_pregunta():
     assert m.p.pendiente.datos["min"] == 0
     m.aplicar(A.Elegir(0, ()))       # «まで»: elegir ninguna es válido
     assert rival.estado == ACTIVO and m.p.pendiente is None
+
+
+def test_irrupcion_con_efecto_en_lugar_de_ap():
+    h = H.habilidades(CAT["Z07"])[0]
+    assert h.clase == H.IRRUPCION and h.irrupcion["ap"] == 0 and h.automatica
+    m = partida()
+    at = dar(m, 0, "R10", "escena")
+    df = dar(m, 1, "R11", "escena")
+    df.estado = DORMIDO
+    insp = dar(m, 1, "Z07")
+    m.aplicar(A.Atacar(0, at.uid, df.uid))
+    while m.p.pendiente and m.p.pendiente.tipo == "contacto" and m.p.pendiente.jugador == 0:
+        m.aplicar(A.Contactar(0, None))
+    assert A.Contactar(1, insp.uid, "irrupcion") in m.legales()
+
+
+def test_disparo_al_retirar_con_un_efecto_propio_y_alias_de_nombre():
+    m = partida()
+    dar(m, 0, "Z08", "escena")
+    rival = dar(m, 1, "R05", "escena")
+    c = dar(m, 0, "X01", "escena")
+    mano = len(m.j(0).mano)
+    m.aplicar(A.Declarar(0, c.uid, 0))
+    m.aplicar(A.Elegir(0, (rival.uid,)))
+    assert rival in m.j(1).descarte and len(m.j(0).mano) == mano + 1
+    m2 = partida()
+    p = dar(m2, 0, "Z09", "escena")
+    m2._recalcular()
+    assert m2._encaja(p, {"nombres": ["探偵アルファ"], "tipo": "personaje"}, None, 0, {})

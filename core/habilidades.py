@@ -61,6 +61,7 @@ EV_PISTA = "pista"                 # un jugador juega una carta con Siguiente pi
 EV_DECLARA = "declara"             # un Personaje usa una habilidad 【宣言】
 EV_DISFRAZ = "disfraz_usado"       # un Personaje entra con 【変装】
 EV_FIN_ACCION = "fin_accion"       # termina la Acción de un Personaje
+EV_RETIRA_EFECTO = "retira_efecto"  # un efecto de un jugador retira un Personaje de escena
 EV_RETIRADO = "retirado"           # un Personaje sale de escena a la zona de retiradas
 EV_PRUEBA_ACCION = "prueba_accion"  # gana una Prueba con Acción [Caso]
 EV_PRUEBA = "prueba"               # un jugador gana una Prueba
@@ -983,6 +984,25 @@ def _disparo_generico(texto: str):
         suj = {"esta": True} if m.group(1) == "このキャラ" else _sujeto(m.group(1))
         if suj is not None:
             return EV_OBJETIVO, suj, m.group(3)
+    m = re.match(r"自分の能力や効果によって相手の現場にいる(.+?)をリムーブしたとき、(.*)", texto, re.S)
+    if m and filtro(m.group(1)) is not None:
+        return EV_RETIRA_EFECTO, {"jugador": "propio", "lado_carta": "rival", "filtro": filtro(m.group(1))}, m.group(2)
+    m = re.match(r"(自分の現場にいるこのキャラ|自分の現場にいる(.+?))が自分の能力や効果によってリムーブされたとき、(.*)",
+                 texto, re.S)
+    if m:
+        if m.group(2) is None:
+            return EV_RETIRA_EFECTO, {"jugador": "propio", "esta": True}, m.group(3)
+        f = filtro(m.group(2))
+        if f is not None:
+            return EV_RETIRA_EFECTO, {"jugador": "propio", "lado_carta": "propio", "filtro": f}, m.group(3)
+    m = re.match(r"(.+?)がガードしたとき、(.*)", texto, re.S)
+    if m:
+        suj = _sujeto(m.group(1))
+        if suj is not None and suj != {"esta": True}:
+            return EV_GUARDIA, suj, m.group(2)
+    m = re.match(r"このキャラがスリープ状態で登場したとき、(.*)", texto, re.S)
+    if m:
+        return EV_ENTRA, {"esta": True, "dormido": True}, m.group(1)
     m = re.match(r"(自分|相手)の証拠がリムーブされたとき、(.*)", texto, re.S)
     if m:
         return EV_PRUEBA_PERDIDA, {"jugador": "propio" if m.group(1) == "自分" else "rival"}, m.group(2)
@@ -1115,6 +1135,17 @@ def _continua(texto: str) -> list | None:
     """Efectos permanentes sencillos que el motor recalcula siempre."""
     out = []
     texto = texto.rstrip("。")
+    enteras = {   # frases que llevan «、» dentro y no se pueden partir
+        "手札から使用する場合、このキャラは事件カードの色を無視できる": {"op": "ignora_color"},
+        "ネクストヒントで手札から使用する場合、このキャラは事件カードの色を無視できる": {"op": "ignora_color"},
+        "相手はイベントの効果によってこのキャラを選べる場合、必ず選ぶ": {"op": "senuelo_evento"},
+        "相手の現場にいるキャラがアクションするとき、このキャラを指定できる場合、必ず指定する": {"op": "provocar"},
+    }
+    if texto in enteras:
+        return [enteras[texto]]
+    m = re.fullmatch(r"現場にいるこのキャラは((?:〚(?:カード名)?［[^］]*］〛)+)としても扱う", texto)
+    if m:
+        return [{"op": "alias", "nombres": _nombres(m.group(1))}]
     m = re.fullmatch(r"(.+?)場合、(.+)", texto)
     if m:
         cond = _condicion(m.group(1))
@@ -1198,6 +1229,9 @@ def _continua(texto: str) -> list | None:
             continue
         if re.fullmatch(r"(?:ネクストヒントで)?手札から使用する場合、このキャラは事件カードの色を無視できる", p):
             out.append({"op": "ignora_color"})
+            continue
+        if p == "相手のキャラの【変装時】は発動しない":
+            out.append({"op": "sin_entrada_disfraz_rival"})
             continue
         if p in ("このキャラは相手のイベントの効果によってリムーブされない",):
             out.append({"op": "inmune_evento_rival"})
