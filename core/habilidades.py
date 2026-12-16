@@ -173,6 +173,8 @@ def _icono(txt: str, h: Habilidad) -> bool:
 
 _FILTRO_TOKENS = [
     (r"このキャラ以外の", lambda m, f: f.__setitem__("no_esta", True)),
+    (r"指定したカード名の", lambda m, f: f.__setitem__("nombre_declarado", True)),
+    (r"指定した〚特徴〛の", lambda m, f: f.__setitem__("rasgo_declarado", True)),
     (r"このイベント以外の", lambda m, f: f.__setitem__("no_esta", True)),
     (r"レベル(\d+)以下の", lambda m, f: f.__setitem__("nivel_max", int(m.group(1)))),
     (r"レベル(\d+)以上の", lambda m, f: f.__setitem__("nivel_min", int(m.group(1)))),
@@ -492,6 +494,16 @@ def _frase(s: str) -> list[dict] | None:
             for p in pasos:
                 p.setdefault("si", []).append(cond)
             return pasos
+    # «<zona><filtro>1枚につき、<efecto>»: el efecto se multiplica por cuántas haya
+    m = re.fullmatch(r"(.+?)(\d+)枚につき、(.+)", s)
+    if m:
+        (zona, lado), resto = _zona(m.group(1))
+        f = filtro(resto)
+        pasos = _frase(m.group(3))
+        if f is not None and pasos:
+            if f.get("tipo") == "carta" and zona == "escena":
+                f["tipo"] = "personaje"
+            return [{"op": "por_cada", "zona": (zona, lado), "filtro": f, "cada": int(m.group(2)), "pasos": pasos}]
     # opcional: «…してもよい» → pregunta sí/no y, si se acepta, el efecto
     if s.endswith("てもよい"):
         base = s[:-len("てもよい")]
@@ -615,6 +627,14 @@ def _p_simple(s: str):
         (r"公開したカードがそれ以外の場合、(スリープ状態で)?登場させる",
          lambda m: [{"op": "revelada_destino", "destino": "entrar", "otra": True, "dormido": bool(m.group(1))}]),
         (r"〚捜査\s*(\d+)〛する", lambda m: [{"op": "investigar", "n": int(m.group(1))}]),
+        (r"(キャラの)?カード名を1つ指定する",
+         lambda m: [{"op": "declarar_nombre", "clase": "personaje" if m.group(1) else "nombre"}]),
+        (r"〚特徴〛を1つ指定する", lambda m: [{"op": "declarar_nombre", "clase": "rasgo"}]),
+        (r"((?:〚(?:カード名)?［[^］]*］〛か?)+)から1つ指定する",
+         lambda m: [{"op": "declarar_nombre", "clase": "lista", "lista": _nombres(m.group(1))}]),
+        (r"相手のFILEエリアにあるカードを上から(\d+)枚リムーブし、相手はデッキのカードを上から(\d+)枚"
+         r"裏向きのままFILEエリアの上に置く",
+         lambda m: [{"op": "file_rival_cambio", "n": int(m.group(1)), "m": int(m.group(2))}]),
         (r"自分の証拠を上から(\d+)つ手札に加える", lambda m: [{"op": "pruebas_a_mano", "n": int(m.group(1))}]),
         (r"手札からカードを(\d+)枚裏向きで証拠として得る", lambda m: [{"op": "mano_a_pruebas", "n": int(m.group(1))}]),
         (r"公開したカードがそれ以外の場合、(デッキの下に移す|手札に加える|リムーブする)",
@@ -943,6 +963,11 @@ def _disparo_generico(texto: str):
 def interpretar_linea(linea: str, indice: int, tipo_carta: str) -> Habilidad:
     h = Habilidad(indice, linea, "")
     t = linea.strip()
+    # Casos que cambian el «事件解決» del Compañero por «証拠隠滅»: ganar igualmente al Resolver
+    # con las Pruebas necesarias; el motor lo trata como la Resolución normal (p. 14).
+    if tipo_carta == "caso" and ("【事件解決】能力を以下の能力に書き換える" in t or "【証拠隠滅】" in t):
+        h.clase = NUCLEO
+        return h
     while True:
         m = re.match(r"【([^】]*)】", t)
         if not m or not _icono(m.group(1), h):

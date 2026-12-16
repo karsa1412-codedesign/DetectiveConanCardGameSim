@@ -114,6 +114,10 @@ class EfectosMixin:
         if f.get("no_esta") and fuente is not None and c is fuente:
             return False
         nombre = self.nombre_ja(c)
+        if f.get("nombre_declarado") and not self._mismo_nombre(nombre, ctx.get("nombre_declarado") or "\0"):
+            return False
+        if f.get("rasgo_declarado") and ctx.get("nombre_declarado") not in self.rasgos(c):
+            return False
         if "nombres" in f or "rasgos" in f:
             ok_n = any(self._mismo_nombre(nombre, n) for n in f.get("nombres", []))
             ok_r = any(r in self.rasgos(c) for r in f.get("rasgos", []))
@@ -433,7 +437,7 @@ class EfectosMixin:
                 raise self.Error(f"Elige entre {d['min']} y {d['max']} cartas.")
             p.pendiente = None
             getattr(self, "_tras_" + d["tras"])(e, d, [p.carta(u) for u in uids])
-        elif modo in ("si_no", "opcion", "manual", "numero"):
+        elif modo in ("si_no", "opcion", "manual", "numero", "nombre"):
             n = len(d.get("opciones", [])) or 2
             if modo in ("si_no", "manual"):
                 n = 2
@@ -456,7 +460,22 @@ class EfectosMixin:
             return [A.Elegir(q, (), 1), A.Elegir(q, (), 0)]
         if d["modo"] == "manual":
             return [A.Elegir(q, (), 1)]
+        if d["modo"] == "nombre":
+            return [A.Elegir(q, (), i) for i in self._nombres_probables(d)]
         return [A.Elegir(q, (), i) for i in range(len(d["opciones"]))]
+
+    def _nombres_probables(self, d) -> list:
+        """Para jugar sin interfaz (IA, pruebas): nombres de cartas del rival que están a la vista
+        y algunos más; nunca mira cartas ocultas."""
+        ops = d["opciones"]
+        q = self.p.pendiente.jugador
+        r = self.j(self.p.rival(q))
+        vistos = []
+        for c in r.escena + r.descarte + r.file:
+            k = self.rasgos(c) if d.get("clase") == "rasgo" else [self.nombre_ja(c)]
+            vistos += [x for x in k if x in ops]
+        idx = [ops.index(x) for x in dict.fromkeys(vistos)][:20]
+        return idx or list(range(min(10, len(ops))))
 
     # ------------------------------------------------------------ pasos (una función por regla)
 
@@ -690,6 +709,56 @@ class EfectosMixin:
             r.mazo.insert(0, c)
         e.ctx["descubiertas"] = [c.uid for c in vistas]
         self._log("Investigación: " + (", ".join(self.nombre(c) for c in vistas) or "no hay cartas") + ".")
+
+    def _ef_declarar_nombre(self, e, paso):
+        """«カード名を1つ指定する» / «〚特徴〛を1つ指定する»: el jugador elige de la lista."""
+        if paso["clase"] == "lista":
+            opciones = list(paso["lista"])
+        else:
+            opciones = list(self.p.nombres.get(paso["clase"], []))
+        if not opciones:
+            e.ctx["nombre_declarado"] = ""
+            return
+        e.ctx["nombres_opciones"] = opciones
+        self._pedir(e, e.jugador, {"modo": "nombre", "opciones": opciones, "clase": paso["clase"],
+                                   "texto": "", "tras": "nombre"})
+
+    def _tras_nombre(self, e, d, valor):
+        e.ctx["nombre_declarado"] = e.ctx.pop("nombres_opciones")[valor]
+        self._log(f"Se nombra: {e.ctx['nombre_declarado']}.")
+
+    def _ef_file_rival_cambio(self, e, paso):
+        r = self.j(self.p.rival(e.jugador))
+        for _ in range(min(paso["n"], len(r.file))):
+            c = r.file.pop()
+            c.limpiar()
+            r.descarte.append(c)
+            e.ctx.setdefault("retiradas", []).append(c.uid)
+            self._log(f"Se retira {self.nombre(c)} del FILE del rival.")
+        for _ in range(paso["m"]):
+            c = self._sacar_mazo(r)
+            if c is None:
+                break
+            c.limpiar()
+            r.file.append(c)
+
+    def _ef_por_cada(self, e, paso):
+        """«…1枚につき、…»: copia los pasos multiplicando sus cantidades."""
+        cuantas = len(self.candidatos(e, dict(paso, accion=""))) // max(1, paso["cada"])
+        if cuantas <= 0:
+            e.ctx["hecho"] = False
+            return
+        nuevos = []
+        for x in paso["pasos"]:
+            y = dict(x)
+            if "n" in y:
+                y["n"] = y["n"] * cuantas
+            if "valor" in y:
+                y["valor"] = y["valor"] * cuantas
+            if "max" in y:
+                y["max"] = y["max"] * cuantas
+            nuevos.append(y)
+        e.pasos[e.i:e.i] = nuevos
 
     def _ef_pruebas_a_mano(self, e, paso):
         j = self.j(e.jugador)

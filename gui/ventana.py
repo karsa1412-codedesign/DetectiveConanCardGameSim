@@ -12,7 +12,8 @@ from PySide6.QtGui import QAction, QColor, QPixmap, QTransform
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QFrame, QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QStackedWidget,
-                               QToolButton, QVBoxLayout, QWidget, QCheckBox)
+                               QToolButton, QVBoxLayout, QWidget, QCheckBox, QLineEdit, QListWidget,
+                               QListWidgetItem)
 
 from core import acciones as A
 from core.cartas import Catalogo, Mazo
@@ -1185,6 +1186,15 @@ class Ventana(QMainWindow):
         elif d["modo"] == "si_no":
             boton(tx("ef_si"), A.Elegir(q, (), 1), True)
             boton(tx("ef_no"), A.Elegir(q, (), 0))
+        elif d["modo"] == "nombre":
+            b = QPushButton(tx("ef_nombrar_boton"))
+            b.setObjectName("primario")
+            b.setMinimumHeight(32)
+            b.clicked.connect(lambda _=False, pend=pend: self._dialogo_nombre(pend))
+            lay.addWidget(b)
+            if getattr(self, "nombre_abierto", None) is not pend:
+                self.nombre_abierto = pend
+                QTimer.singleShot(150, lambda pend=pend: self._dialogo_nombre(pend))
         elif d["modo"] == "opcion":
             for i, o in enumerate(d["opciones"]):
                 txt = o if not any("\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff" for ch in o) \
@@ -1200,6 +1210,10 @@ class Ventana(QMainWindow):
                 ver = QPushButton(tx("ef_ver_cartas"))
                 ver.clicked.connect(self._dialogo_eleccion)
                 lay.addWidget(ver)
+            if d["min"] == 0 and self.modo != "tutorial":
+                nada = QPushButton(tx("ef_ninguna"))
+                nada.clicked.connect(lambda _=False, q=q: self.ejecutar(A.Elegir(q, ())))
+                lay.addWidget(nada)
             self.btn_confirmar = QPushButton(tx("ef_confirmar"))
             self.btn_confirmar.setObjectName("primario")
             self.btn_confirmar.setMinimumHeight(32)
@@ -1210,6 +1224,62 @@ class Ventana(QMainWindow):
                 self.eleccion_abierta = True
                 QTimer.singleShot(150, self._dialogo_eleccion)
         self.zona_botones.addWidget(caja)
+
+    def _traduccion_nombre(self, ja: str, clase: str) -> str:
+        """Nombre (o 特徴) traducido para mostrar en la lista; el japonés si no hay traducción."""
+        idioma = self.tx.idioma
+        if not hasattr(self, "_mapa_nombres") or self._mapa_nombres[0] != idioma:
+            nombres, rasgos = {}, {}
+            for dfn in self.catalogo.por_id.values():
+                n = dfn.nombre.get("ja")
+                if n and n not in nombres:
+                    nombres[n] = dfn.nombre_en(idioma)
+                trad = dfn.rasgos_trad.get(idioma) or dfn.rasgos_trad.get("es") or []
+                for i, r in enumerate(dfn.rasgos_ja):
+                    if i < len(trad) and r not in rasgos:
+                        rasgos[r] = trad[i]
+            self._mapa_nombres = (idioma, nombres, rasgos)
+        _, nombres, rasgos = self._mapa_nombres
+        t = (rasgos if clase == "rasgo" else nombres).get(ja) or ja
+        return t if t == ja else f"{t}  ·  {ja}"
+
+    def _dialogo_nombre(self, pend):
+        """Lista con buscador para «nombra una carta / un 特徴»."""
+        if self.motor is None or self.motor.p.pendiente is not pend:
+            return
+        d = pend.datos
+        tx = self.tx
+        dlg = QDialog(self)
+        dlg.setWindowTitle(tx("ef_nombrar_titulo_rasgo" if d["clase"] == "rasgo" else "ef_nombrar_titulo"))
+        lay = QVBoxLayout(dlg)
+        ayuda = QLabel(tx("ef_nombrar_ayuda"))
+        ayuda.setWordWrap(True)
+        lay.addWidget(ayuda)
+        buscar = QLineEdit()
+        buscar.setPlaceholderText(tx("ef_nombrar_buscar"))
+        lay.addWidget(buscar)
+        lista = QListWidget()
+        lista.setMinimumSize(520, 380)
+        for i, ja in enumerate(d["opciones"]):
+            it = QListWidgetItem(self._traduccion_nombre(ja, d["clase"]))
+            it.setData(Qt.UserRole, i)
+            lista.addItem(it)
+        lista.sortItems()                 # orden alfabético del nombre que se muestra
+        lay.addWidget(lista)
+
+        def filtrar(texto):
+            t = texto.strip().lower()
+            for k in range(lista.count()):
+                it = lista.item(k)
+                it.setHidden(bool(t) and t not in it.text().lower())
+        buscar.textChanged.connect(filtrar)
+        caja = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        caja.accepted.connect(dlg.accept)
+        caja.rejected.connect(dlg.reject)
+        lista.itemDoubleClicked.connect(lambda *_: dlg.accept())
+        lay.addWidget(caja)
+        if dlg.exec() == QDialog.Accepted and lista.currentItem() is not None:
+            self.ejecutar(A.Elegir(pend.jugador, (), lista.currentItem().data(Qt.UserRole)))
 
     def _en_mesa(self, uid: int) -> bool:
         it = self.mesa.items_carta.get(uid)

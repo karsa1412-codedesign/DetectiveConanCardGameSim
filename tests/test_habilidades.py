@@ -62,6 +62,11 @@ ESPECIALES += [
     carta("Z05", nombre="探偵ニュー", nivel=1, ap=1000,
           texto="【登場時】自分か相手の現場にいるキャラに裏向きでセットされているカードを1枚まで選び、リムーブする。"),
 ]
+ESPECIALES += [
+    carta("Z06", nombre="名探偵オメガ", nivel=1, ap=1000,
+          texto="【登場時】カード名を1つ指定し、自分のデッキのカードを上から3枚見る。その中から指定したカード名のカードを"
+                "1枚まで公開して手札に加え、残りを好きな順番でデッキの下に移す。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -348,3 +353,30 @@ def test_retirar_carta_fijada_bajo_un_personaje():
     assert m.p.pendiente.datos["opciones"] == [fijada.uid]
     m.aplicar(A.Elegir(0, (fijada.uid,)))
     assert not rival.debajo and fijada in m.j(1).descarte
+
+
+def test_nombrar_una_carta_y_aplicar_el_efecto_con_ese_nombre():
+    m = partida()
+    c = dar(m, 0, "Z06")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    arriba = m.j(0).mazo[-1]
+    m.aplicar(A.JugarCarta(0, c.uid))
+    pend = m.p.pendiente
+    assert pend.datos["modo"] == "nombre" and arriba.defn.nombre["ja"] in pend.datos["opciones"]
+    m.aplicar(A.Elegir(0, (), pend.datos["opciones"].index(arriba.defn.nombre["ja"])))
+    pend = m.p.pendiente
+    assert pend.datos["modo"] == "elegir" and arriba.uid in pend.datos["opciones"]
+    assert all(m.p.carta(u).defn.nombre["ja"] == arriba.defn.nombre["ja"] for u in pend.datos["opciones"])
+    m.aplicar(A.Elegir(0, (arriba.uid,)))
+    assert arriba in m.j(0).mano
+
+
+def test_hasta_n_permite_no_elegir_y_opcional_pregunta():
+    m = partida()
+    c = dar(m, 0, "X03")            # 【疾風】キャラを1枚まで選び、スリープさせる
+    rival = dar(m, 1, "R02", "escena")
+    m.j(0).file += [m.j(0).mazo.pop() for _ in range(2)]
+    m.aplicar(A.JugarCarta(0, c.uid))
+    assert m.p.pendiente.datos["min"] == 0
+    m.aplicar(A.Elegir(0, ()))       # «まで»: elegir ninguna es válido
+    assert rival.estado == ACTIVO and m.p.pendiente is None

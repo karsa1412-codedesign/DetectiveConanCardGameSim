@@ -49,7 +49,7 @@ PESOS["base"] = dict(PESOS["equilibrado"], carrera=0.0)   # solo para comparar e
 def copiar(m: Motor) -> Motor:
     """Copia independiente de la partida (las definiciones de carta se comparten)."""
     p = m.p
-    memo = {id(p.log): []}
+    memo = {id(p.log): [], id(p.nombres): p.nombres}
     for c in p._uids.values():
         memo[id(c.defn)] = c.defn
     return Motor(copy.deepcopy(p, memo))

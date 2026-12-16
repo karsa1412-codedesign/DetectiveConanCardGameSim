@@ -367,5 +367,12 @@
  "menu_mazo_partidas": "Partidas: {n}",
  "menu_mazo_ia": "Contra la IA: {g} ganadas · {p} perdidas",
  "menu_mazo_companero": "Compañero: {nombre}",
- "menu_mazo_ultima": "Última partida: {fecha}"
+ "menu_mazo_ultima": "Última partida: {fecha}",
+ "ef_ninguna": "No elegir ninguna",
+ "ef_nombrar_boton": "Elegir de la lista…",
+ "ef_nombrar_titulo": "Nombra una carta",
+ "ef_nombrar_titulo_rasgo": "Nombra un rasgo",
+ "ef_nombrar_buscar": "Buscar (en español o en japonés)…",
+ "ef_nombrar_ayuda": "La habilidad pide nombrar. Busca y elige de la lista; luego se aplica el efecto con lo que hayas nombrado.",
+ "ef_nombrar": "Nombra una carta o un rasgo para esta habilidad."
 }

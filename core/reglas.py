@@ -30,6 +30,20 @@ class ReglaError(Exception):
 
 # ---------------------------------------------------------------- creación
 
+def nombres_declarables(cat: Catalogo) -> dict:
+    """Listas para las habilidades que piden «指定する» (nombrar una carta o un 特徴)."""
+    nombres, personajes, rasgos = set(), set(), set()
+    for d in cat.por_id.values():
+        ja = d.nombre.get("ja")
+        if not ja or d.tipo not in (PERSONAJE, EVENTO):
+            continue
+        nombres.add(ja)
+        if d.tipo == PERSONAJE:
+            personajes.add(ja)
+        rasgos.update(d.rasgos_ja)
+    return {"nombre": sorted(nombres), "personaje": sorted(personajes), "rasgo": sorted(rasgos)}
+
+
 def nueva_partida(cat: Catalogo, mazo0: Mazo, mazo1: Mazo, semilla: int | None = None,
                   primero: int | None = None, arriba: dict | None = None) -> "Motor":
     """arriba = {jugador: [ids]} fija el orden del mazo sin barajar (para el tutorial):
@@ -38,7 +52,7 @@ def nueva_partida(cat: Catalogo, mazo0: Mazo, mazo1: Mazo, semilla: int | None =
     rng = random.Random(semilla)
     uid = iter(range(1, 10_000))
     jugadores = []
-    p = Partida(jugadores=jugadores, primero=0, semilla=semilla, rng=rng)
+    p = Partida(jugadores=jugadores, primero=0, semilla=semilla, rng=rng, nombres=nombres_declarables(cat))
     for idx, mz in enumerate((mazo0, mazo1)):
         errores = mz.validar(cat)
         if errores:

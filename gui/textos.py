@@ -79,6 +79,8 @@ def describir(tx: Textos, motor, a: A.Accion) -> str:
         d = motor.p.pendiente.datos if motor.p.pendiente else {}
         if a.uids:
             return ", ".join(f"«{n(u)}»" for u in a.uids)
+        if d.get("modo") == "nombre":
+            return d["opciones"][a.opcion]
         if d.get("modo") == "opcion":
             return d["opciones"][a.opcion]
         if d.get("modo") == "manual":
@@ -138,6 +140,8 @@ def describir_efecto(tx: Textos, datos: dict) -> str:
         return tx("ef_inspiracion") if datos.get("inspiracion") else tx("ef_pregunta")
     if modo == "opcion":
         return tx("ef_opcion")
+    if modo == "nombre":
+        return tx("ef_nombrar")
     rango = _rango(tx, datos["min"], datos["max"])
     tras = datos.get("tras")
     if tras == "descartar":

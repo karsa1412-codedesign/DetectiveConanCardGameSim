@@ -367,5 +367,12 @@
  "menu_mazo_partidas": "Partides: {n}",
  "menu_mazo_ia": "Contra la IA: {g} guanyades · {p} perdudes",
  "menu_mazo_companero": "Company: {nombre}",
- "menu_mazo_ultima": "Última partida: {fecha}"
+ "menu_mazo_ultima": "Última partida: {fecha}",
+ "ef_ninguna": "No triar-ne cap",
+ "ef_nombrar_boton": "Triar de la llista…",
+ "ef_nombrar_titulo": "Anomena una carta",
+ "ef_nombrar_titulo_rasgo": "Anomena un tret",
+ "ef_nombrar_buscar": "Cerca (en català o en japonès)…",
+ "ef_nombrar_ayuda": "L'habilitat demana anomenar. Cerca i tria de la llista; després s'aplica l'efecte amb el que hagis anomenat.",
+ "ef_nombrar": "Anomena una carta o un tret per a aquesta habilitat."
 }

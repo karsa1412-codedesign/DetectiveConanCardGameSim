@@ -155,6 +155,7 @@ class Partida:
     pila: list = field(default_factory=list)       # Ejecucion en curso (la última es la activa)
     diferida: tuple | None = None                  # qué hacer cuando terminen los efectos
     usos: dict = field(default_factory=dict)       # (uid, línea) -> veces este turno
+    nombres: dict = field(default_factory=dict)    # para «指定する»: {"nombre"|"personaje"|"rasgo": [japonés]}
     rng: random.Random = field(default_factory=random.Random)
     _uids: dict = field(default_factory=dict)
 
