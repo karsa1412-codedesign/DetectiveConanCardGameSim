@@ -183,7 +183,8 @@ class Motor(EfectosMixin):
     def _color_ok(self, j: Jugador, c: Carta) -> bool:
         """p. 12: la carta debe compartir color con tu Caso; una de dos colores, ambos."""
         colores = set(c.defn.colores)
-        if any(h.clase == H.CONTINUA and any(op["op"] == "ignora_color" for op in h.continuas)
+        if any(h.clase == H.CONTINUA and self._cumple(h.condiciones, j.idx, c, {}) and
+               any(op["op"] == "ignora_color" and self._cumple(op.get("si"), j.idx, c, {}) for op in h.continuas)
                for h in H.habilidades(c.defn)):
             return True        # «手札から使用する場合、このキャラは事件カードの色を無視できる»
         return bool(colores) and colores <= set(j.caso.defn.colores)
@@ -245,6 +246,9 @@ class Motor(EfectosMixin):
             self._disparar(H.RAFAGA, c)       # «次に登場したキャラは【疾風】の条件を無視できる»
         self._emitir(H.EV_ENTRA, c)
         if j.entradas_turno == 1:
+            if any(h.clase == H.RAFAGA for h in self.habs(c)):
+                self.p.usos[("rafaga", j.idx)] = 1
+                self.p.usos[("rafaga_c", c.uid)] = 1
             self._disparar(H.RAFAGA, c)   # 【疾風】: el primero en entrar este turno
 
     def _puede_jugar(self, j: Jugador, c: Carta, limite: int) -> str | None:
@@ -252,8 +256,24 @@ class Motor(EfectosMixin):
             return "La carta no está en tu mano."
         if c.defn.tipo not in (PERSONAJE, EVENTO):
             return "Solo se juegan Personajes y Eventos."
-        if c.defn.nivel > limite:
-            return f"Nivel {c.defn.nivel} mayor que las cartas en FILE ({limite})."
+        nivel = c.defn.nivel
+        for h in H.habilidades(c.defn):
+            if h.clase != H.CONTINUA or not self._cumple(h.condiciones, j.idx, c, {}):
+                continue
+            for op in h.continuas:
+                if not self._cumple(op.get("si"), j.idx, c, {}):
+                    continue
+                if op["op"] == "nivel_mano_fijo":
+                    nivel = op["valor"]
+                elif op["op"] == "nivel_mano":
+                    veces = sum(1 for x in j.escena if self._encaja(x, op["por"], c, j.idx, {})) if "por" in op else 1
+                    nivel += op["valor"] * veces
+        nivel = max(0, nivel)
+        nivel += sum(op["valor"] for x in j.escena for h in self.habs(x) if h.clase == H.CONTINUA
+                     and self._cumple(h.condiciones, j.idx, x, {})
+                     for op in h.continuas if op["op"] == "nivel_mano_aura" and self._encaja(c, op["filtro"], x, j.idx, {}))
+        if nivel > limite:
+            return f"Nivel {nivel} mayor que las cartas en FILE ({limite})."
         if not self._color_ok(j, c):
             return "La carta no comparte color con tu Caso."
         if c.defn.tipo == EVENTO and self._bloqueado(j, "evento"):
@@ -429,7 +449,7 @@ class Motor(EfectosMixin):
         if not j.companero_en_file and comp.estado == ACTIVO:
             out.append(A.Asistir(q))
             out.append(A.Deducir(q, comp.uid))
-            if j.caso_resuelto:
+            if j.caso_resuelto and not any(x.marca("sin_resolver") for x in j.escena):
                 out.append(A.ResolverCaso(q))
         rival = self.j(p.rival(q))
         for c in j.escena:
@@ -509,7 +529,10 @@ class Motor(EfectosMixin):
 
     def _sin_irrupcion(self, j: Jugador) -> bool:
         rival = self.j(self.p.rival(j.idx))
-        return self._bloqueado(j, "irrupcion") or any(c.marca("sin_irrupcion_rival") for c in rival.escena)
+        ct = self.p.contacto
+        propia = ct is not None and any(self.p.carta(u).dueno == j.idx and self.p.carta(u).marca("sin_irrupcion_propia")
+                                        for u in (ct.atacante, ct.defensor))
+        return propia or self._bloqueado(j, "irrupcion") or any(c.marca("sin_irrupcion_rival") for c in rival.escena)
 
     def _puede_atacar(self, c: Carta, personaje: bool) -> bool:
         if c.estado != ACTIVO or c.marca("sin_accion"):
@@ -618,6 +641,8 @@ class Motor(EfectosMixin):
         self._companero_listo(j)
         if not j.caso_resuelto:
             raise ReglaError("El Caso todavía no está en Resolución.")
+        if any(x.marca("sin_resolver") for x in j.escena):
+            raise ReglaError("Un efecto te impide Resolver el Caso.")
         j.companero.estado = DORMIDO
         necesarias = self.nivel_caso(j)
         self._log(f"Jugador {j.idx + 1} intenta Resolver el caso: {len(j.pruebas)}/{necesarias} Pruebas.")
@@ -699,9 +724,12 @@ class Motor(EfectosMixin):
             raise ReglaError(f"Debes elegir a {self.nombre(obligados[0])} como objetivo.")
         c.estado = DORMIDO
         self._log(f"Jugador {j.idx + 1}: {self.nombre(c)} (AP {c.ap}) hace Acción contra {desc}.")
+        self.p.usos[("objetivo_accion",)] = a.objetivo
+        self.p.usos[("accion_hecha", c.uid)] = 1
         self._disparar(H.DISPARO, c, H.EV_ACCION)
         self._disparar(H.DISPARO, c, H.EV_DEDUCE_O_ACCION)
-        self._disparar(H.DISPARO, c, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE)
+        self._disparar(H.DISPARO, c, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE,
+                       ctx={"ultima": a.objetivo} if a.objetivo is not None else None)
         for ev in (H.EV_ACCION, H.EV_DEDUCE_O_ACCION, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE):
             self._emitir(ev, c)
         self.p.usos[("objetivo_accion",)] = a.objetivo
@@ -738,6 +766,7 @@ class Motor(EfectosMixin):
         self._log(f"{self.nombre(g)} Guarda.")
         self._disparar(H.DISPARO, g, H.EV_GUARDIA)
         self._emitir(H.EV_GUARDIA, g)
+        self._disparar(H.DISPARO, atacante, "guardado", ctx={"guardia": g.uid, "ultima": g.uid, "hecho": True})
         self._iniciar_contacto(atacante, g)
 
     def _sin_guardia(self, atacante: Carta, objetivo: int | None):
@@ -770,6 +799,11 @@ class Motor(EfectosMixin):
         self._emitir(H.EV_FIN_ACCION, atacante)
 
     def _iniciar_contacto(self, atacante: Carta, defensor: Carta):
+        if defensor not in self.j(defensor.dueno).escena or atacante not in self.j(atacante.dueno).escena:
+            self._log("El Personaje elegido ya no está en escena: la Acción termina.")
+            if atacante in self.j(atacante.dueno).escena:
+                self._emitir(H.EV_FIN_ACCION, atacante)
+            return
         a_j, d_j = atacante.dueno, defensor.dueno
         # p. 17: actúa primero quien tenga menos AP; con empate, el jugador no activo
         if atacante.ap < defensor.ap:
@@ -825,6 +859,7 @@ class Motor(EfectosMixin):
                 self._log(f"Disfraz: {self.nombre(c)} sustituye a {self.nombre(mio)} (AP {c.ap}).")
                 if not any(x.marca("sin_entrada_disfraz_rival") for x in self.j(self.p.rival(j.idx)).escena):
                     self._disparar(H.ENTRADA_DISFRAZ, c, ctx={"reemplazada": mio.uid})
+                self._disparar(H.DISPARO, mio, "reemplazado", ctx={"disfraz": c.uid})
                 self._emitir(H.EV_DISFRAZ, c)
             else:
                 raise ReglaError("Modo de Contacto desconocido.")
@@ -869,7 +904,7 @@ class Motor(EfectosMixin):
             if atk in self.j(atk.dueno).escena:
                 self._disparar(H.DISPARO, atk, H.EV_GANA_CONTACTO)
             for x in list(self.j(atk.dueno).escena):
-                self._disparar(H.DISPARO, x, H.EV_RIVAL_RETIRADO)
+                self._disparar(H.DISPARO, x, H.EV_RIVAL_RETIRADO, ctx={"ganador": atk.uid})
         else:
             self._log("No ocurre nada.")
         if atk in self.j(atk.dueno).escena:

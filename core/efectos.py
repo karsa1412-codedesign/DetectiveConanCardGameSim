@@ -68,16 +68,35 @@ class EfectosMixin:
         else:
             out = dict(c.defn.palabras_clave)
         out.update(c.claves_extra())
+        for m in c.mods:
+            if m.campo.startswith("sin_clave:"):
+                k = m.campo[10:]
+                if k in out and not any(x.campo == "clave:" + k and x is not m and c.mods.index(x) > c.mods.index(m)
+                                        for x in c.mods):
+                    out.pop(k, None)
         return out
 
     def rasgos(self, c: Carta) -> list:
-        return list(c.defn.rasgos_ja) + list(c.defn.rasgos) + c.rasgos_extra()
+        quitados = {m.campo[10:] for m in c.mods if m.campo.startswith("sin_rasgo:")}
+        extra = self.p.usos.get(("rasgo_todas", c.dueno), []) if c.defn.tipo == PERSONAJE else []
+        return [r for r in list(c.defn.rasgos_ja) + list(c.defn.rasgos) if r not in quitados] + \
+            c.rasgos_extra() + list(extra)
 
     def nombre_ja(self, c: Carta) -> str:
         return c.defn.nombre.get("ja") or c.defn.nombre_en("es")
 
     def nombres_de(self, c: Carta) -> list:
-        return [self.nombre_ja(c)] + [m.campo[6:] for m in c.mods if m.campo.startswith("alias:")]
+        out = [self.nombre_ja(c)] + [m.campo[6:] for m in c.mods if m.campo.startswith("alias:")]
+        zona = None
+        for h in H.habilidades(c.defn):
+            if h.clase != H.CONTINUA:
+                continue
+            for op in h.continuas:
+                if op["op"] == "alias_zonas":
+                    zona = zona or self._zona_de(c)
+                    if (zona != "escena") if op["zonas"] == "no_escena" else (zona in op["zonas"]):
+                        out += op["nombres"]
+        return out
 
     @staticmethod
     def _mismo_nombre(nombre: str, buscado: str) -> bool:
@@ -188,6 +207,28 @@ class EfectosMixin:
             return False
         if f.get("accion_hecha") and not self.p.usos.get(("accion_hecha", c.uid)):
             return False
+        if f.get("rafaga_hecha") and not self.p.usos.get(("rafaga_c", c.uid)):
+            return False
+        if f.get("vainilla") and any(h.clase not in (H.IRRUPCION, H.INSPIRACION, H.NUCLEO, H.INFO)
+                                     for h in H.habilidades(d)):
+            return False
+        if "mr" in f and bool(d.mr) != f["mr"]:
+            return False
+        if "colores_min" in f and len(d.colores) < f["colores_min"]:
+            return False
+        if "lp_base" in f and d.lp != f["lp_base"]:
+            return False
+        if (f.get("ap_max_ultima") or f.get("nivel_min_ultima") or f.get("nombre_ultima")) and ctx is not None:
+            ref = ctx.get("ultima") or (ctx.get("retiradas") or [None])[-1]
+            if ref is None:
+                return False
+            x = self.p.carta(ref)
+            if f.get("ap_max_ultima") and c.ap > x.ap:
+                return False
+            if f.get("nivel_min_ultima") and nivel < x.defn.nivel:
+                return False
+            if f.get("nombre_ultima") and (c is x or not self._mismo_nombre(self.nombre_ja(c), self.nombre_ja(x))):
+                return False
         if f.get("ap_igual_esta") and (fuente is None or c is fuente or c.ap != fuente.ap):
             return False
         if "nivel_max" in f and nivel > f["nivel_max"]:
@@ -322,6 +363,32 @@ class EfectosMixin:
         if tipo == "ultima_estado":
             u = ctx.get("ultima")
             return u is not None and self.p.carta(u).estado == c[1]
+        if tipo == "escena_total":
+            return len(j.escena) + len(r.escena) >= c[1]
+        if tipo == "esta_ap_min":
+            return fuente is not None and fuente.ap >= c[1]
+        if tipo == "debajo_total":
+            return sum(len(x.debajo) for x in j.escena) >= c[1]
+        if tipo == "hay_en_escena_ambos":
+            return any(self._encaja(x, c[1], fuente, jugador, ctx) for x in j.escena + r.escena)
+        if tipo == "caso_otro_color":
+            return bool(set(j.caso.defn.colores) - set(c[1]))
+        if tipo == "caso_nombre":
+            return any(self._mismo_nombre(self.nombre_ja(j.caso), n) for n in c[1])
+        if tipo == "pruebas_suma":
+            return len(j.pruebas) + len(r.pruebas) >= c[1]
+        if tipo in ("guardia_filtro", "ganador_contacto", "disfrazado_por"):
+            u = ctx.get({"guardia_filtro": "guardia", "ganador_contacto": "ganador", "disfrazado_por": "disfraz"}[tipo])
+            return u is not None and self._encaja(self.p.carta(u), c[1], fuente, jugador, ctx)
+        if tipo == "objetivo_ap_menor":
+            u = self.p.usos.get(("objetivo_accion",))
+            return u is not None and fuente is not None and fuente.ap - self.p.carta(u).ap >= c[1]
+        if tipo == "sin_entradas":
+            return j.entradas_turno == 0
+        if tipo == "rafaga_turno":
+            return bool(self.p.usos.get(("rafaga", j.idx)))
+        if tipo == "en_descarte_max":
+            return sum(1 for x in j.descarte if self._encaja(x, c[1], fuente, jugador, ctx)) <= c[2]
         if tipo == "debajo_esta_n":
             return fuente is not None and sum(1 for x in fuente.debajo
                                               if self._encaja(x, c[1], fuente, jugador, ctx)) >= c[2]
@@ -1089,6 +1156,14 @@ class EfectosMixin:
             j.mazo.insert(0, c)
         elif paso["destino"] == "mano":
             j.mano.append(c)
+        elif paso["destino"] == "debajo_esta":
+            yo = self.p.carta(e.fuente)
+            if yo in self.j(yo.dueno).escena:
+                c.limpiar()
+                yo.debajo.append(c)
+            else:
+                j.mazo.append(c)
+                return
         else:
             j.descarte.append(c)
         e.ctx["revelada_movida"] = True
@@ -1117,11 +1192,17 @@ class EfectosMixin:
                 cartas = list(fuente.debajo) if idx == yo else []
             elif zona in ("accion", "contacto"):
                 cartas = [x for x in j.escena if x.uid in self._en_accion()]
+            elif zona == "descarte_companero":
+                cartas = j.descarte + j.zona_companero
+            elif zona == "mano_descarte":
+                cartas = j.mano + j.descarte
             else:
                 cartas = getattr(j, zona)
             for c in cartas:
                 if idx != yo and c.marca("intocable"):
                     continue    # «相手の能力や効果によって選ばれない»
+                if idx != yo and c.marca("intocable_evento") and fuente.defn.tipo == EVENTO:
+                    continue
                 if zona.startswith("pruebas") or zona in ("debajo", "debajo_esta") and paso["filtro"].get("tipo") == "carta" \
                         or self._encaja(c, paso["filtro"], fuente, yo, e.ctx):
                     if paso.get("accion") == "usar" and c.defn.tipo != EVENTO:
@@ -1392,6 +1473,8 @@ class EfectosMixin:
     def _hacer_dar_claves(self, e, paso, c):
         if self._zona_de(c) != "escena":
             return
+        for k in paso.get("quitar", []):
+            c.mods.append(Mod("sin_clave:" + k, 1, HASTA_TURNO))
         for k, v in paso["claves"].items():
             c.mods.append(Mod("clave:" + k, v, HASTA_TURNO))
         if paso.get("marca"):
@@ -1592,12 +1675,126 @@ class EfectosMixin:
 
     def _hacer_a_companero(self, e, paso, c):
         j = self.j(c.dueno)
-        if c not in j.mano:
+        if c in j.escena:
+            j.escena.remove(c)
+            self._descartar_debajo(j, c)
+            c.limpiar()
+            j.zona_companero.append(c)
+            self._log(f"{self.nombre(c)} pasa a la zona de Compañero.")
             return
-        j.mano.remove(c)
-        c.limpiar()
-        j.zona_companero.append(c)
-        self._log(f"{self.nombre(c)} pasa a la zona de Compañero.")
+        self._hacer_a_zona_companero(e, paso, c)
+
+    def _hacer_descartar_ajeno(self, e, paso, c):
+        j = self.j(c.dueno)
+        if c in j.mano:
+            j.mano.remove(c)
+            j.descarte.append(c)
+            e.ctx.setdefault("retiradas", []).append(c.uid)
+            self._log(f"Jugador {j.idx + 1} retira {self.nombre(c)} de la mano.")
+
+    def _hacer_cambiar_rasgos(self, e, paso, c):
+        if self._zona_de(c) != "escena":
+            return
+        for r in paso["quita"]:
+            c.mods.append(Mod("sin_rasgo:" + r, 1, HASTA_AURA if paso.get("aura") else "siempre"))
+        for r in paso["pone"]:
+            c.mods.append(Mod("rasgo:" + r, 1, "siempre"))
+
+    def _ef_rasgo_global(self, e, paso):
+        self.p.usos.setdefault(("rasgo_todas", e.jugador), []).extend(paso["rasgos"])
+
+    def _ef_fijada_a_companero(self, e, paso):
+        portador = self.p.carta(e.fuente)
+        for d in list(portador.debajo):
+            if d.defn.tipo == EVENTO and any(p.get("op") == "fijada_a_companero"
+                                             for h in H.habilidades(d.defn) for p in h.pasos):
+                portador.debajo.remove(d)
+                d.limpiar()
+                self.j(d.dueno).zona_companero.append(d)
+                e.ctx["hecho"] = True
+                self._log(f"{self.nombre(d)} pasa a la zona de Compañero.")
+                self._recalcular()
+                return
+        e.ctx["hecho"] = False
+
+    def _ef_vista_destino(self, e, paso):
+        j = self.j(e.jugador)
+        vistas = [self.p.carta(u) for u in e.ctx.pop("vistas", [])]
+        if not vistas:
+            return
+        if paso["destino"] == "fondo":
+            for c in vistas:
+                j.mazo.insert(0, c)
+        else:
+            j.descarte.extend(vistas)
+        self._log(f"Jugador {j.idx + 1} mueve la carta vista.")
+
+    def _ef_retirar_esta_fijada(self, e, paso):
+        ev = self.p.carta(e.fuente)
+        x = self._portador(ev)
+        if x is not None:
+            x.debajo.remove(ev)
+            ev.limpiar()
+            self.j(ev.dueno).descarte.append(ev)
+            if ev.defn.tipo == EVENTO:
+                self._disparar(H.DISPARO, ev, "fijada_retirada")
+
+    def _ef_esta_bajo_ultima(self, e, paso):
+        u = e.ctx.get("ultima")
+        yo = self.p.carta(e.fuente)
+        j = self.j(yo.dueno)
+        if u is None or yo not in j.escena:
+            return
+        destino = self.p.carta(u)
+        j.escena.remove(yo)
+        debajo = list(yo.debajo)
+        yo.debajo.clear()
+        yo.limpiar()
+        destino.debajo += [yo] + debajo
+        self._log(f"{self.nombre(yo)} se pone debajo de {self.nombre(destino)}.")
+
+    def _ef_hirameki_ultimas(self, e, paso):
+        for u in e.ctx.get("ultimas", []) if e.ctx.get("hecho") else []:
+            c = self.p.carta(u)
+            for h in H.habilidades(c.defn):
+                if h.clase == H.INSPIRACION and h.pasos:
+                    self.p.pila.append(Ejecucion(c.uid, e.jugador, list(h.pasos), self._titulo(c, h),
+                                                 ctx={"hecho": True, "indice": h.indice}))
+
+    def _ef_salida_ultimas(self, e, paso):
+        for u in e.ctx.get("retiradas", []) or e.ctx.get("ultimas", []):
+            c = self.p.carta(u)
+            for h in H.habilidades(c.defn):
+                if h.clase == H.SALIDA and h.pasos:
+                    self.p.pila.append(Ejecucion(c.uid, c.dueno, list(h.pasos), self._titulo(c, h),
+                                                 ctx={"hecho": True, "indice": h.indice}))
+
+    def _ef_modo_varios(self, e, paso):
+        n = paso["n"]
+        if n == "colores":
+            n = len({col for c in self.j(e.jugador).escena for col in c.defn.colores})
+        e.ctx["modo_varios"] = {"quedan": n, "opciones": list(range(len(paso["opciones"]))), "paso": paso}
+        self._siguiente_modo(e)
+
+    def _siguiente_modo(self, e):
+        mv = e.ctx["modo_varios"]
+        if mv["quedan"] <= 0 or not mv["opciones"]:
+            return
+        textos = [mv["paso"]["opciones"][i]["texto"] for i in mv["opciones"]] + ["No hacer más"]
+        self._pedir(e, e.jugador, {"modo": "opcion", "texto": f"Elige (quedan {mv['quedan']})", "tras": "modo_varios",
+                                   "opciones": textos})
+
+    def _tras_modo_varios(self, e, d, valor):
+        mv = e.ctx["modo_varios"]
+        if valor >= len(mv["opciones"]):
+            return
+        i = mv["opciones"].pop(valor)
+        mv["quedan"] -= 1
+        # la opción se hace antes de la siguiente pregunta
+        e.pasos[e.i:e.i] = list(mv["paso"]["opciones"][i]["pasos"]) + [{"op": "modo_seguir"}]
+
+    def _ef_modo_seguir(self, e, paso):
+        self._siguiente_modo(e)
 
     def _ef_janken(self, e, paso):
         gana = self.p.rng.random() < 0.5
@@ -1890,6 +2087,16 @@ class EfectosMixin:
     def irrupcion_valida(self, j, c: Carta, mio: Carta) -> int | None:
         """AP que suma la Irrupción de c sobre mio, o None si no se puede usar."""
         habs = [h for h in H.habilidades(c.defn) if h.clase == H.IRRUPCION]
+        if not habs and not c.defn.irrupcion_ap:
+            # «自分の手札にある…は「【カットイン】AP+N」を持つ»
+            for x in j.escena:
+                for h in self.habs(x):
+                    if h.clase != H.CONTINUA or not self._cumple(h.condiciones, j.idx, x, {}):
+                        continue
+                    for op in h.continuas:
+                        if op["op"] == "irrupcion_mano" and self._encaja(c, op["filtro"], x, j.idx, {}):
+                            return op["ap"]
+            return None
         if not habs:
             return c.defn.irrupcion_ap
         validas = [h for h in habs if self._cumple(h.condiciones, j.idx, c, {})]
@@ -1956,6 +2163,15 @@ class EfectosMixin:
             for x in lado.escena:
                 if self._encaja(x, op["filtro"], c, j.idx, {}):
                     x.mods.append(Mod("marca:" + op["marca"], 1, HASTA_AURA))
+        elif tipo == "rasgo_aura":
+            for x in j.escena:
+                if self._encaja(x, op["filtro"], c, j.idx, {}):
+                    for r in op["rasgos"]:
+                        x.mods.append(Mod("rasgo:" + r, 1, HASTA_AURA))
+        elif tipo == "hab_aura":
+            for x in j.escena:
+                if self._encaja(x, op["filtro"], c, j.idx, {}):
+                    x.mods.append(Mod("hab", op["texto"], HASTA_AURA))
         elif tipo == "marca_esta":
             c.mods.append(Mod("marca:" + op["marca"], 1, HASTA_AURA))
         elif tipo in ("solo_usar",):

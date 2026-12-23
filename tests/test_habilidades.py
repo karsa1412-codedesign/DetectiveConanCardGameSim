@@ -116,6 +116,17 @@ ESPECIALES += [
     carta("Z21", nombre="探偵イータ二", nivel=1, ap=1000,
           texto="【登場時】自分のリムーブエリアにある、それぞれカード名の異なるキャラを2枚まで選び、手札に加える。"),
 ]
+ESPECIALES += [
+    # nivel en mano reducido por cada Personaje
+    carta("Z22", nombre="探偵カッパ二", nivel=4, ap=4000, rasgos=["警察"],
+          texto="手札にあるこのキャラは、自分の現場にいる〚特徴［警察］〛のキャラ1枚につき、レベル－1される。"),
+    # elegir verbo «AするかB»
+    carta("Z23", nombre="探偵ラムダ二", nivel=1, ap=1000,
+          texto="【登場時】相手の現場にいるキャラを1枚まで選び、リムーブするかデッキの下に移す。"),
+    # alias fuera de escena
+    carta("Z24", nombre="探偵ミュー二", nivel=1, ap=1000,
+          texto="現場以外のエリアにあるこのキャラは〚カード名［探偵アルファ］〛としても扱う。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -595,3 +606,28 @@ def test_elegir_cartas_con_nombres_distintos():
         m.aplicar(A.Elegir(0, (a.uid, b.uid)))
     m.aplicar(A.Elegir(0, (a.uid, c.uid)))
     assert a in m.j(0).mano and c in m.j(0).mano
+
+
+def test_nivel_en_mano_verbo_a_elegir_y_alias_fuera_de_escena():
+    m = partida()
+    c = dar(m, 0, "Z22")
+    limite = 3
+    assert m._puede_jugar(m.j(0), c, limite) is not None          # nivel 4 > 3
+    dar(m, 0, "X02", "escena")                                     # un 〚警察〛 en escena
+    assert m._puede_jugar(m.j(0), c, limite) is None or "Nivel" not in m._puede_jugar(m.j(0), c, limite)
+    m2 = partida()
+    rival = dar(m2, 1, "R01", "escena")
+    z = dar(m2, 0, "Z23")
+    m2.j(0).file.append(m2.j(0).mazo.pop())
+    m2.aplicar(A.JugarCarta(0, z.uid))
+    m2.aplicar(A.Elegir(0, (rival.uid,)))
+    assert m2.p.pendiente.datos["modo"] == "opcion"
+    m2.aplicar(A.Elegir(0, (), 1))                                 # «デッキの下に移す»
+    assert rival in m2.j(1).mazo and m2.j(1).mazo[0] is rival
+    m3 = partida()
+    x = dar(m3, 0, "Z24")
+    assert "探偵アルファ" in m3.nombres_de(x)
+    m3.j(0).mano.remove(x)
+    x.turno_entrada = -5
+    m3.j(0).escena.append(x)
+    assert "探偵アルファ" not in m3.nombres_de(x)
