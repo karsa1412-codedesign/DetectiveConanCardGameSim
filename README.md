@@ -170,7 +170,7 @@ instalador en `salida\` (necesita Inno Setup 6). Para probar el código sin comp
 | 【宣言】: condiciones, límite por turno, coste (dormir, mano, Pruebas boca arriba…) | Sí |
 | 【登場時】, 【疾風】, 【現場リムーブ時】, 【変装時】, Caso en Resolución, «cuando…» | Sí |
 | Condiciones de icono (Compañero, Caso, 絆, FILE, fase, turno) y palabras clave condicionadas | Sí |
-| Efectos de las cartas (unas 1.940 de 2.240 líneas de habilidad, el 87 %) | Automáticos |
+| Efectos de las cartas (unas 1.970 de 2.240 líneas de habilidad, el 88 %) | Automáticos |
 | El resto de efectos | Se muestran para aplicarlos a mano |
 
 ## Estructura

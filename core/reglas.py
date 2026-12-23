@@ -688,6 +688,7 @@ class Motor(EfectosMixin):
         self._disparar(H.DISPARO, c, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE)
         for ev in (H.EV_ACCION, H.EV_DEDUCE_O_ACCION, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE):
             self._emitir(ev, c)
+        self.p.usos[("objetivo_accion",)] = a.objetivo
         if a.objetivo is not None:
             self._emitir(H.EV_OBJETIVO, self.p.carta(a.objetivo))
         guardias = [x for x in self._guardias(rival) if x.uid != a.objetivo]

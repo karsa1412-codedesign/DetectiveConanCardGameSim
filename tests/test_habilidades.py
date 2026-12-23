@@ -95,6 +95,15 @@ ESPECIALES += [
     carta("Z16", nombre="探偵カイ", nivel=1, ap=1000, rasgos=["空手家"],
           texto="【登場時】自分の現場にいる〚特徴［空手家］〛のキャラと同じ数まで相手の現場にいるキャラを選び、スリープさせる。"),
 ]
+ESPECIALES += [
+    # sustitución: «…場合、代わりに…»
+    carta("Z17", nombre="探偵プサイ", nivel=1, ap=1000,
+          texto="【登場時】相手の現場にいるキャラを1枚まで選び、スタンさせる。自分の現場にキャラが2枚以上いる場合、"
+                "代わりにそのキャラをリムーブする。"),
+    # suma de niveles
+    carta("Z18", nombre="探偵オメガ二", nivel=1, ap=1000,
+          texto="【登場時】レベルの合計が3以下になるようにキャラを2枚まで選び、スタンさせる。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -511,3 +520,30 @@ def test_evento_fijado_dispara_al_retirarse_y_descartar_hasta_n():
     assert d["min"] == d["max"] == len(m2.j(0).mano) - 2
     m2.aplicar(A.Elegir(0, tuple(d["opciones"][:d["min"]])))
     assert len(m2.j(0).mano) == 2
+
+
+def test_sustitucion_y_suma_de_niveles():
+    m = partida()
+    rival = dar(m, 1, "R01", "escena")
+    c = dar(m, 0, "Z17")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    m.aplicar(A.JugarCarta(0, c.uid))
+    m.aplicar(A.Elegir(0, (rival.uid,)))
+    assert rival in m.j(1).escena and rival.estado != ACTIVO      # solo él en escena: se aturde
+    m2 = partida()
+    dar(m2, 0, "R02", "escena")
+    rival2 = dar(m2, 1, "R01", "escena")
+    c2 = dar(m2, 0, "Z17")
+    m2.j(0).file.append(m2.j(0).mazo.pop())
+    m2.aplicar(A.JugarCarta(0, c2.uid))
+    m2.aplicar(A.Elegir(0, (rival2.uid,)))
+    assert rival2 not in m2.j(1).escena                           # 2 en escena: se retira en su lugar
+    m3 = partida()
+    a = dar(m3, 1, "X03", "escena")      # nivel 3
+    b = dar(m3, 1, "R01", "escena")      # nivel 1
+    c3 = dar(m3, 0, "Z18")
+    m3.j(0).file.append(m3.j(0).mazo.pop())
+    m3.aplicar(A.JugarCarta(0, c3.uid))
+    with pytest.raises(ReglaError):
+        m3.aplicar(A.Elegir(0, (a.uid, b.uid)))
+    assert all(sum(m3.p.carta(u).nivel for u in x.uids) <= 3 for x in m3.legales())
