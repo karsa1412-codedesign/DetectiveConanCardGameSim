@@ -192,10 +192,7 @@ class Motor(EfectosMixin):
         j = self.j(c.dueno)
         if c in j.escena:
             j.escena.remove(c)
-        for d in c.debajo:
-            d.limpiar()
-            j.descarte.append(d)
-        c.debajo.clear()
+        self._descartar_debajo(j, c)
         c.limpiar()
         # p. 26: una MR que sale de escena en turno rival va a la zona de Compañero
         if c.defn.mr and self.p.activo != c.dueno:
@@ -244,6 +241,8 @@ class Motor(EfectosMixin):
                   f"(nivel {c.defn.nivel}, AP {c.ap}, LP {c.lp}).")
         j.entradas_turno += 1
         self._disparar(H.ENTRADA, c)
+        if j.entradas_turno > 1 and self.p.usos.pop(("rafaga_libre", j.idx), None):
+            self._disparar(H.RAFAGA, c)       # «次に登場したキャラは【疾風】の条件を無視できる»
         self._emitir(H.EV_ENTRA, c)
         if j.entradas_turno == 1:
             self._disparar(H.RAFAGA, c)   # 【疾風】: el primero en entrar este turno
@@ -652,7 +651,9 @@ class Motor(EfectosMixin):
     def _resolver_deduccion(self, j: Jugador, actor: Carta, rebaja: int):
         lp = actor.lp - rebaja
         if lp > 0:
+            antes = len(j.pruebas)
             self._ganar_pruebas(j, lp)
+            self.p.usos[("ultima_deduccion",)] = (j.idx, [c.uid for c in j.pruebas[antes:]])
         else:
             self._log("LP 0 o menos: no se gana ninguna Prueba.")
 
@@ -733,7 +734,7 @@ class Motor(EfectosMixin):
             rival.descarte.append(quitada)
             self._emitir(H.EV_PRUEBA_PERDIDA, None, rival.idx)
             self._log(f"Jugador {rival.idx + 1} pierde 1 Prueba ({self.nombre(quitada)}).")
-            if any(x.marca("sin_inspiracion_rival") for x in j.escena):
+            if any(x.marca("sin_inspiracion_rival") for x in j.escena) or self._bloqueado(rival, "inspiracion"):
                 self._log("Un efecto impide la Inspiración del rival.")
             elif any(h.clase == H.INSPIRACION for h in H.habilidades(quitada.defn)):
                 self._log(f"¡Inspiración de {self.nombre(quitada)}! Su dueño decide si la aplica.")
@@ -783,6 +784,7 @@ class Motor(EfectosMixin):
                 j.mano.remove(c)
                 j.descarte.append(c)
                 mio.mods.append(Mod("ap", valor, HASTA_CONTACTO))
+                self.p.usos[("ultima_irrupcion",)] = (mio.uid, valor)
                 self._log(f"Irrupción de {self.nombre(c)}: {self.nombre(mio)} AP +{valor} "
                           f"(ahora {mio.ap}).")
                 self._efecto_irrupcion(j, c, mio)
@@ -898,10 +900,7 @@ class Motor(EfectosMixin):
         for zona in (j.mano, j.escena, j.file, j.pruebas, j.descarte, j.mazo, j.zona_companero):
             if c in zona:
                 if zona is j.escena:
-                    for d in c.debajo:
-                        d.limpiar()
-                        j.descarte.append(d)
-                    c.debajo.clear()
+                    self._descartar_debajo(j, c)
                 zona.remove(c)
                 return
         raise ReglaError("Esa carta no se puede mover.")

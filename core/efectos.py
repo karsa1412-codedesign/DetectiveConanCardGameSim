@@ -33,7 +33,7 @@ class EfectosMixin:
 
     def habs(self, c: Carta) -> tuple:
         """Habilidades de una carta, incluidas las de los Eventos fijados a ella (p. 23)."""
-        propias = H.habilidades(c.defn)
+        propias = () if c.marca("sin_habilidades") else H.habilidades(c.defn)
         fijadas = tuple(h for d in c.debajo if d.defn.tipo == EVENTO
                         for h in H.habilidades(d.defn) if h.fijada)
         dadas = []
@@ -96,6 +96,16 @@ class EfectosMixin:
             return "debajo"
         return "otra"
 
+    def _descartar_debajo(self, j, c: Carta):
+        """Lo que c tenía debajo va a la zona de retiradas (p. 23) y dispara
+        «キャラにセットされていたこのイベントがリムーブエリアに置かれたとき»."""
+        for d in c.debajo:
+            d.limpiar()
+            self.j(d.dueno).descarte.append(d)
+            if d.defn.tipo == EVENTO:
+                self._disparar(H.DISPARO, d, "fijada_retirada")
+        c.debajo.clear()
+
     def _portador(self, c: Carta) -> Carta | None:
         """Carta en escena que tiene a c fijada debajo (セット / 重ねる)."""
         for j in self.p.jugadores:
@@ -120,6 +130,16 @@ class EfectosMixin:
             return False
         if tipo == "evento" and d.tipo != EVENTO:
             return False
+        if f.get("solo_fuente") and c is not fuente:
+            return False
+        if f.get("mismo_rasgo") and (fuente is None or c is fuente or
+                                     not set(c.defn.rasgos) & set(fuente.defn.rasgos)):
+            return False
+        if "con_clase" in f:
+            clase = {"現場リムーブ時": H.SALIDA, "登場時": H.ENTRADA, "ヒラメキ": H.INSPIRACION,
+                     "変装時": H.ENTRADA_DISFRAZ, "疾風": H.RAFAGA}[f["con_clase"]]
+            if not any(h.clase == clase for h in H.habilidades(c.defn)):
+                return False
         if f.get("no_esta") and fuente is not None and c is fuente:
             return False
         nombre = self.nombre_ja(c)
@@ -127,6 +147,8 @@ class EfectosMixin:
             return False
         if f.get("rasgo_declarado") and ctx.get("nombre_declarado") not in self.rasgos(c):
             return False
+        if "o" in f:
+            return any(self._encaja(c, x, fuente, jugador, ctx) for x in f["o"])
         if "nombres" in f or "rasgos" in f:
             ok_n = any(self._mismo_nombre(x, n) for n in f.get("nombres", []) for x in self.nombres_de(c))
             ok_r = any(r in self.rasgos(c) for r in f.get("rasgos", []))
@@ -254,6 +276,16 @@ class EfectosMixin:
         if tipo == "estado_en_escena":
             lado = j if c[1] == "propio" else r
             return sum(1 for x in lado.escena if x.estado in c[2]) >= c[3]
+        if tipo == "ultima_filtro":
+            u = ctx.get("ultima")
+            return bool(ctx.get("hecho")) and u is not None and self._encaja(self.p.carta(u), c[1], fuente, jugador, ctx)
+        if tipo == "ultima_estado":
+            u = ctx.get("ultima")
+            return u is not None and self.p.carta(u).estado == c[1]
+        if tipo == "janken":
+            return ctx.get("janken") == c[1]
+        if tipo == "file_arriba_rival":
+            return bool(r.file) and self._encaja(r.file[-1], c[1], fuente, jugador, ctx)
         if tipo == "en_zona_companero":
             return sum(1 for x in j.zona_companero if self._encaja(x, c[1], fuente, jugador, ctx)) >= c[2]
         if tipo == "por_contacto":
@@ -308,6 +340,16 @@ class EfectosMixin:
         habilidades de todas las cartas en juego cuyo sujeto encaje con lo que ha pasado."""
         if jugador is None and c is not None:
             jugador = c.dueno
+        for r in list(self.p.usos.get(("retardados",), [])):
+            x = self.p.carta(r["fuente"])
+            if r["evento"] != evento:
+                continue
+            falso = Carta(-1, x.defn, r["jugador"]) if x.dueno != r["jugador"] else x
+            if self._sujeto_encaja(r["sujeto"], falso, c, jugador):
+                if r["una_vez"]:
+                    self.p.usos[("retardados",)].remove(r)
+                self.p.pila.insert(0, Ejecucion(x.uid, r["jugador"], list(r["pasos"]), self.nombre(x),
+                                                ctx={"hecho": True, "ultima": c.uid if c else None}))
         portadores = []
         for j in self.p.jugadores:
             portadores += list(j.escena) + [j.caso] + list(j.zona_companero)
@@ -687,6 +729,7 @@ class EfectosMixin:
                 c.boca_arriba = True
                 hechas += 1
         e.ctx["coste_n"] = hechas
+        self.p.usos[("volteadas", j.idx)] = [c.uid for c in j.pruebas if c.boca_arriba][-hechas:] if hechas else []
         self._log(f"Jugador {j.idx + 1} pone {hechas} Prueba(s) boca arriba.")
 
     def _ef_perder_pruebas_nivel(self, e, paso):
@@ -847,7 +890,7 @@ class EfectosMixin:
             self._log(f"Jugador {j.idx + 1} retira al azar {self.nombre(c)} de la mano.")
 
     def _ef_descarte_a_mazo(self, e, paso):
-        j = self.j(e.jugador)
+        j = self.j(self._quien(e, paso))
         for c in j.descarte:
             c.limpiar()
             j.mazo.insert(0, c)
@@ -895,9 +938,9 @@ class EfectosMixin:
         self.p.rng.shuffle(j.mazo)
 
     def _ef_revelar(self, e, paso):
-        j = self.j(e.jugador)
+        j = self.j(self._quien(e, paso))
         if j.mazo:
-            c = j.mazo[-1]
+            c = j.mazo[0] if paso.get("fondo") else j.mazo[-1]
             e.ctx["revelada"] = c.uid
             self._log(f"Jugador {j.idx + 1} revela {self.nombre(c)}.")
 
@@ -905,8 +948,13 @@ class EfectosMixin:
         u = e.ctx.get("revelada")
         if u is None or (paso.get("otra") and e.ctx.get("revelada_movida")):
             return
-        j = self.j(e.jugador)
         c = self.p.carta(u)
+        j = self.j(c.dueno)
+        if paso["destino"] == "arriba_o_fondo":
+            e.ctx["arriba_o_fondo"] = [c.uid]
+            self._pedir(e, e.jugador, {"modo": "opcion", "tras": "arriba_o_fondo", "texto": "",
+                                       "opciones": ["Arriba del mazo", "Fondo del mazo"]})
+            return
         if c not in j.mazo:
             return
         j.mazo.remove(c)
@@ -981,6 +1029,11 @@ class EfectosMixin:
         return {u for u in out if u is not None}
 
     def _ef_elegir(self, e, paso):
+        if "max_por" in paso:          # «…と同じ数まで»
+            mp = paso["max_por"]
+            n = len(self.candidatos(e, {"zona": mp["zona"], "filtro": mp["filtro"], "accion": ""}))
+            paso = dict(paso, max=n)
+            paso.pop("max_por")
         ops = self.candidatos(e, paso)
         maximo = min(paso["max"], len(ops))
         minimo = min(paso["min"], maximo)
@@ -1000,6 +1053,8 @@ class EfectosMixin:
 
     def _tras_elegir(self, e, d, cartas):
         paso = e.ctx.pop("paso_elegir")
+        if paso.get("accion") == "recibir_ultimas":
+            e.ctx["ultimas_previas"] = list(e.ctx.get("ultimas", []))
         e.ctx["hecho"] = bool(cartas)
         e.ctx["ultima"] = cartas[-1].uid if cartas else None
         e.ctx["ultimas"] = [c.uid for c in cartas]
@@ -1219,6 +1274,188 @@ class EfectosMixin:
         c.mods.append(Mod("hab", paso["texto"], hasta))
         self._log(f"{self.nombre(c)} gana una habilidad hasta el fin del turno.")
 
+    def _hacer_recibir_ultimas(self, e, paso, c):
+        """Pone debajo de c las cartas elegidas en el paso anterior."""
+        for u in e.ctx.get("ultimas_previas", []):
+            x = self.p.carta(u)
+            j = self.j(x.dueno)
+            if x is c or self._zona_de(x) in ("otra", "caso", "companero"):
+                continue
+            if x in j.escena:
+                j.escena.remove(x)
+            else:
+                self._quitar_de_zona_ext(j, x)
+            x.limpiar()
+            c.debajo.append(x)
+        self._log(f"Se ponen cartas debajo de {self.nombre(c)}.")
+
+    def _hacer_ap_base(self, e, paso, c):
+        if self._zona_de(c) == "escena":
+            c.mods.append(Mod("ap", paso["valor"] - c.defn.ap, HASTA_TURNO))
+
+    def _ef_ap_objetivo(self, e, paso):
+        u = e.ctx.get("objetivo")
+        if u is None:
+            return
+        valor = paso["valor"]
+        if paso.get("por_nivel"):
+            ult = e.ctx.get("ultima")
+            if ult is None or not e.ctx.get("hecho"):
+                return
+            valor *= self.p.carta(ult).defn.nivel
+        c = self.p.carta(u)
+        c.mods.append(Mod("ap", valor, HASTA_CONTACTO))
+        self._log(f"{self.nombre(c)} AP +{valor}.")
+
+    def _ef_activar_hirameki(self, e, paso):
+        j = self.j(e.jugador)
+        lista = [self.p.carta(u) for u in self.p.usos.get(("volteadas", e.jugador), [])]
+        lista = [c for c in lista if c in j.pruebas and self._encaja(c, paso["filtro"], None, e.jugador, e.ctx)
+                 and any(h.clase == H.INSPIRACION for h in H.habilidades(c.defn))]
+        if paso.get("max") is not None:
+            lista = lista[:paso["max"]]
+        for c in lista:
+            for h in H.habilidades(c.defn):
+                if h.clase == H.INSPIRACION and h.pasos:
+                    self.p.pila.append(Ejecucion(c.uid, e.jugador, list(h.pasos), self._titulo(c, h),
+                                                 ctx={"hecho": True, "indice": h.indice}))
+        e.ctx["hecho"] = bool(lista)
+
+    def _ef_moler_hasta(self, e, paso):
+        j = self.j(e.jugador)
+        n = min(paso["n"], len(j.mazo))
+        self._pedir(e, e.jugador, {"modo": "opcion", "tras": "moler_hasta", "texto": "",
+                                   "opciones": [str(k) for k in range(n + 1)]})
+
+    def _tras_moler_hasta(self, e, d, valor):
+        j = self.j(e.jugador)
+        for _ in range(min(valor, len(j.mazo))):
+            j.descarte.append(j.mazo.pop())
+        e.ctx["coste_n"] = valor
+        e.ctx["hecho"] = valor > 0
+        self._log(f"Jugador {j.idx + 1} pone {valor} carta(s) del mazo en la zona de retiradas.")
+
+    def _ef_mirar_ordenar(self, e, paso):
+        j = self.j(e.jugador)
+        e.ctx["ordenar"] = [c.uid for c in j.mazo[-paso["n"]:]][::-1]
+        self._siguiente_orden(e)
+
+    def _siguiente_orden(self, e):
+        if not e.ctx.get("ordenar"):
+            return
+        u = e.ctx["ordenar"][0]
+        self._pedir(e, e.jugador, {"modo": "opcion", "tras": "ordenar",
+                                   "texto": f"¿Dónde pones {self.nombre(self.p.carta(u))}?",
+                                   "opciones": ["Arriba del mazo", "Fondo del mazo"]})
+
+    def _tras_ordenar(self, e, d, valor):
+        u = e.ctx["ordenar"].pop(0)
+        c = self.p.carta(u)
+        j = self.j(c.dueno)
+        if c in j.mazo:
+            j.mazo.remove(c)
+            if valor == 0:
+                j.mazo.append(c)
+            else:
+                j.mazo.insert(0, c)
+        self._siguiente_orden(e)
+
+    def _ef_robar_ultimas(self, e, paso):
+        n = len(e.ctx.get("ultimas", [])) if e.ctx.get("hecho") else 0
+        if n:
+            self._robar(self.j(e.jugador), n)
+
+    def _ef_janken(self, e, paso):
+        import random
+        gana = random.random() < 0.5
+        e.ctx["janken"] = gana
+        self._log(f"Piedra, papel o tijera: gana el jugador {(e.jugador if gana else self.p.rival(e.jugador)) + 1}.")
+
+    def _ef_descartar_hasta(self, e, paso):
+        j = self.j(e.jugador)
+        sobran = len(j.mano) - paso["n"]
+        if sobran <= 0:
+            e.ctx["hecho"] = False
+            return
+        if paso["n"] == 0:
+            e.ctx["ultimas"] = [c.uid for c in j.mano]
+            e.ctx["coste_n"] = len(j.mano)
+            j.descarte.extend(j.mano)
+            j.mano.clear()
+            e.ctx["hecho"] = True
+            return
+        self._pedir(e, e.jugador, {"modo": "elegir", "opciones": [c.uid for c in j.mano], "min": sobran,
+                                   "max": sobran, "texto": "", "tras": "descartar_hasta", "zona": "mano"})
+
+    def _tras_descartar_hasta(self, e, d, cartas):
+        j = self.j(e.jugador)
+        for c in cartas:
+            if c in j.mano:
+                j.mano.remove(c)
+                j.descarte.append(c)
+        e.ctx["ultimas"] = [c.uid for c in cartas]
+        e.ctx["coste_n"] = len(cartas)
+        e.ctx["hecho"] = bool(cartas)
+
+    def _hacer_arriba_mazo(self, e, paso, c):
+        j = self.j(c.dueno)
+        if self._zona_de(c) in ("otra", "caso", "companero"):
+            return
+        self._quitar_de_zona_ext(j, c)
+        c.limpiar()
+        j.mazo.append(c)
+        self._log(f"{self.nombre(c)} va arriba del mazo.")
+
+    def _ef_ver_file_rival(self, e, paso):
+        r = self.j(self.p.rival(e.jugador))
+        if r.file:
+            self._log(f"Carta de arriba del FILE rival: {self.nombre(r.file[-1])}.")
+
+    def _ef_rafaga_libre(self, e, paso):
+        self.p.usos[("rafaga_libre", e.jugador)] = 1
+
+    def _ef_anular_irrupcion(self, e, paso):
+        info = self.p.usos.get(("ultima_irrupcion",))
+        if not info:
+            return
+        uid, valor = info
+        c = self.p.carta(uid)
+        c.mods.append(Mod("ap", -valor, HASTA_CONTACTO))
+        self.p.usos.pop(("ultima_irrupcion",), None)
+        self._log("Se anula el efecto de la Irrupción.")
+
+    def _ef_anular_prueba_deduccion(self, e, paso):
+        info = self.p.usos.get(("ultima_deduccion",))
+        if not info:
+            return
+        idx, uids = info
+        j = self.j(idx)
+        for u in uids:
+            c = self.p.carta(u)
+            if c in j.pruebas:
+                j.pruebas.remove(c)
+                j.mazo.append(c)
+        self._log("Esta Deducción no da Pruebas.")
+
+    def _ef_irrupcion_alt(self, e, paso):
+        u = e.ctx.get("objetivo")
+        info = self.p.usos.get(("ultima_irrupcion",))
+        if u is None or not info:
+            return
+        c = self.p.carta(u)
+        extra = paso["ap"] - info[1]
+        c.mods.append(Mod("ap", extra, HASTA_CONTACTO))
+        self._log(f"La Irrupción pasa a dar AP +{paso['ap']}.")
+
+    def _ef_investigar_x(self, e, paso):
+        n = len(self.candidatos(e, dict(paso, accion="")))
+        self._ef_investigar(e, {"n": n})
+
+    def _ef_retardado(self, e, paso):
+        lista = self.p.usos.setdefault(("retardados",), [])
+        lista.append({"jugador": e.jugador, "fuente": e.fuente, "evento": paso["evento"], "sujeto": paso["sujeto"],
+                      "una_vez": paso["una_vez"], "pasos": paso["pasos"]})
+
     def _hacer_nada(self, e, paso, c):
         pass       # solo se elige; un paso posterior actúa sobre «そのキャラ»
 
@@ -1259,10 +1496,7 @@ class EfectosMixin:
             return
         if c in j.escena:
             j.escena.remove(c)
-            for d in c.debajo:           # p. 23: lo que tenía debajo se retira
-                d.limpiar()
-                j.descarte.append(d)
-            c.debajo.clear()
+            self._descartar_debajo(j, c)     # p. 23: lo que tenía debajo se retira
         else:
             self._quitar_de_zona_ext(j, c)
         c.limpiar()

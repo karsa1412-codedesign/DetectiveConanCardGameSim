@@ -112,11 +112,15 @@ class Habilidad:
 
 # ------------------------------------------------------------------ utilidades de texto
 
+def _sin_espacios(t: str) -> str:
+    return re.sub(r"(?<=[^\x00-\x7f])[ \u3000]+(?=[^\x00-\x7f])", "", t)
+
+
 def normalizar(s: str) -> str:
     s = s.translate(_ANCHO).replace("レべル", "レベル").replace("〚 ", "〚")
     s = re.sub(r"（[^（）]*）", "", s)    # texto recordatorio
     s = re.sub(r"\([^()]*\)", "", s)
-    return s.strip()
+    return _sin_espacios(s.strip())
 
 
 def _n(s: str | None, defecto: int = 1) -> int:
@@ -209,6 +213,7 @@ _FILTRO_TOKENS = [
     (r"アクティブ状態の", lambda m, f: f.__setitem__("estado", "activo")),
     (r"スタン状態の", lambda m, f: f.__setitem__("estado", "aturdido")),
     (r"【カットイン】を持つ", lambda m, f: f.__setitem__("irrupcion", True)),
+    (r"【(現場リムーブ時|登場時|ヒラメキ|変装時|疾風)】を持つ", lambda m, f: f.__setitem__("con_clase", m.group(1))),
     (r"((?:【[青赤緑黄白黒紫桃]】か?)+)以外の色を持つ",
      lambda m, f: f.__setitem__("sin_colores", [COLORES_JA[c] for c in re.findall(r"【(.)】", m.group(1))])),
     (r"((?:【[青赤緑黄白黒紫桃]】か?)+)の",
@@ -247,6 +252,22 @@ def filtro(frase: str) -> dict | None:
     if s == "" and "nombres" in f:
         f["tipo"] = "carta"     # solo el nombre: Personaje o Evento según la zona
         return f
+    return _filtro_o(frase)
+
+
+def _filtro_o(frase: str) -> dict | None:
+    """«AのキャラかBキャラ» / «…［A］か…［B］»: vale cualquiera de las dos (filtro «o»)."""
+    for i, ch in enumerate(frase):
+        if ch != "か" or i == 0:
+            continue
+        izq, der = frase[:i], frase[i + 1:].lstrip("、")
+        if not izq.endswith(("キャラ", "カード", "イベント", "］", "〛")):
+            continue
+        fi = filtro(izq) if izq.endswith(("キャラ", "カード", "イベント")) else filtro(izq + "のキャラ")
+        fd = filtro(der)
+        if fi is not None and fd is not None:
+            tipo = fd.get("tipo", "carta")
+            return {"o": [fi, fd], "tipo": tipo if fi.get("tipo") == tipo else "carta"}
     return None
 
 
@@ -254,7 +275,7 @@ def filtro(frase: str) -> dict | None:
 
 _ZONAS = [
     ("自分の現場にいる", ("escena", "propio")), ("相手の現場にいる", ("escena", "rival")),
-    ("自分か相手の現場にいる", ("escena", "ambos")),
+    ("自分か相手の現場にいる", ("escena", "ambos")), ("自分と相手の現場にいる", ("escena", "ambos")),
     ("自分のリムーブエリアにある", ("descarte", "propio")), ("相手のリムーブエリアにある", ("descarte", "rival")),
     ("自分のパートナーエリアにある", ("zona_companero", "propio")),
     ("自分の表向きの証拠", ("pruebas_arriba", "propio")), ("自分の裏向きの証拠", ("pruebas_abajo", "propio")),
@@ -367,6 +388,16 @@ def _verbo_simple(v: str) -> dict | None:
         return {"accion": "dar_claves", "claves": _claves(m.group(1)), "marca": MARCAS[m.group(2)], "hasta": "turno"}
     if m and _claves(m.group(1)) and habilidad_dada(m.group(2)) is not None:
         return {"accion": "dar_claves", "claves": _claves(m.group(1)), "hab": m.group(2), "hasta": "turno"}
+    if v == "デッキの上に移す":
+        return {"accion": "arriba_mazo"}
+    if v in ("持ち主はそのカードを表向きで証拠として得る", "相手はそのカードを表向きのまま証拠として得る",
+             "持ち主はそのカードを表向きのまま証拠として得る"):
+        return {"accion": "a_pruebas"}
+    m = re.fullmatch(r"(?:ターン終了時まで)?元のAPを(\d+)にする", v)
+    if m:
+        return {"accion": "ap_base", "valor": int(m.group(1))}
+    if v in ("ターン終了時まで元の能力を無効にする",):
+        return {"accion": "marcar", "marca": "sin_habilidades", "hasta": "turno"}
     if v == "このキャラとのコンタクトを発生させる":
         return {"accion": "contacto_con"}
     m = re.fullmatch(r"このキャラにセットされている裏向きのカードを(\d+)枚移す", v)
@@ -469,11 +500,12 @@ def _condicion_exacta(s: str) -> tuple | None:
         (r"(?:自分が)?〚痕跡［発見済み］〛の?", lambda m: ("rastro", True)),
         (r"(?:自分が)?〚痕跡［未発見］〛の?", lambda m: ("rastro", False)),
         (r"自分の現場に(?:いる)?キャラが(\d+)枚以下の?", lambda m: ("escena_max", int(m.group(1)))),
+        (r"相手のFILEエリアにある1番上のカードが(.+?)の?", lambda m: ("file_arriba_rival", filtro(m.group(1)))),
         (r"自分のパートナーエリアに(.+?)が(\d+)枚以上ある",
          lambda m: ("en_zona_companero", filtro(m.group(1)), int(m.group(2)))),
         (r"自分の現場にキャラが(\d+)枚もいない", lambda m: ("escena_max", int(m.group(1)) - 1)),
         (r"自分の現場に空きがある", lambda m: ("escena_max", 4)),
-        (r"このキャラが((?:スリープ|スタン|アクティブ)状態(?:か(?:スリープ|スタン|アクティブ)状態)*)(?:で現場にいる|の)?",
+        (r"(?:このキャラが)?((?:スリープ|スタン|アクティブ)状態(?:か(?:スリープ|スタン|アクティブ)状態)*)(?:で現場にいる|の)?",
          lambda m: ("esta_estado", [{"スリープ": "dormido", "スタン": "aturdido", "アクティブ": "activo"}[x]
                                     for x in re.findall(r"(スリープ|スタン|アクティブ)", m.group(1))])),
         (r"このキャラが現場にいる", lambda m: ("esta_en_escena",)),
@@ -504,6 +536,13 @@ def _condicion_exacta(s: str) -> tuple | None:
         (r"(〚[^〛]*〛)を登場させた", lambda m: ("hecho_nombre", filtro(m.group(1)) or {})),
         (r"レベル(\d+)以上のカードを手札に加えた", lambda m: ("hecho_nivel", int(m.group(1)))),
         (r"自分のキャラの能力によって登場した", lambda m: ("por_efecto",)),
+        (r"自分の能力や効果によって登場した", lambda m: ("por_efecto",)),
+        (r"(.+?)を登場させた", lambda m: ("ultima_filtro", filtro(m.group(1)))),
+        (r"自分のパートナーエリアに(.+?)がある", lambda m: ("en_zona_companero", filtro(m.group(1)), 1)),
+        (r"自分が勝った", lambda m: ("janken", True)),
+        (r"自分が負けた", lambda m: ("janken", False)),
+        (r"そのキャラが(スリープ|アクティブ|スタン)状態の",
+         lambda m: ("ultima_estado", {"スリープ": "dormido", "スタン": "aturdido", "アクティブ": "activo"}[m.group(1)])),
         (r"レベル\d+以上のキャラの能力やレベル\d+以上のイベントの効果によって登場した", lambda m: ("por_efecto",)),
         (r"コンタクトによってリムーブされた", lambda m: ("por_contacto",)),
         (r"(.+?)が発見された", lambda m: ("descubierta", filtro(m.group(1)), 1)),
@@ -524,7 +563,7 @@ def _condicion_exacta(s: str) -> tuple | None:
                     return None
                 c = (c[0], f, c[2])
             if c[0] in ("afectadas", "distintos", "todos_escena", "esta_filtro", "descubierta",
-                        "en_zona_companero") and c[1] is None:
+                        "en_zona_companero", "file_arriba_rival", "ultima_filtro") and c[1] is None:
                 return None
             if c[0] == "revelada":
                 f = filtro(c[1])
@@ -565,6 +604,22 @@ def _frase(s: str) -> list[dict] | None:
         pasos = _frase(m.group(1))
         if pasos is not None:
             return [dict(p, si=list(p.get("si", [])) + [("hecho",)]) for p in pasos]
+    m = re.fullmatch(r"(自分の現場にいる.+?)と同じ数まで(相手の現場にいる.+?)を選び、(.+)", s)
+    if m:
+        (z1, l1), r1 = _zona(m.group(1))
+        f1 = filtro(r1)
+        base = _frase(m.group(2) + "を1枚まで選び、" + m.group(3))
+        if f1 is not None and base and base[0].get("op") == "elegir":
+            if f1.get("tipo") == "carta":
+                f1["tipo"] = "personaje"
+            base[0]["max_por"] = {"zona": (z1, l1), "filtro": f1}
+            return base
+    m = re.fullmatch(r"このターン中、(次に)?(.+?とき)、(.+)", s)      # disparo retardado
+    if m:
+        g = _disparo_generico(m.group(2) + "、")
+        pasos = _frase(m.group(3))
+        if g is not None and pasos:
+            return [{"op": "retardado", "evento": g[0], "sujeto": g[1], "una_vez": bool(m.group(1)), "pasos": pasos}]
     # «<zona><filtro>1枚につき、<efecto>»: el efecto se multiplica por cuántas haya
     m = re.fullmatch(r"(.+?)(\d+)枚につき、(.+)", s)
     if m:
@@ -654,7 +709,7 @@ def _p_simple(s: str):
          lambda m: _con_filtro(m.group(1), lambda f: [{"op": "revelar_mano", "filtro": f, "n": int(m.group(2))}])),
         (r"相手は手札を(\d+)枚リムーブする",
          lambda m: [{"op": "descartar_mano", "n": int(m.group(1)), "quien": "rival"}]),
-        (r"手札から(.+?)を(\d+)枚リムーブする",
+        (r"手札から、?(.+?)を(\d+)枚リムーブする",
          lambda m: _con_filtro(m.group(1), lambda f: [{"op": "descartar_mano", "n": int(m.group(2)), "filtro": f}])),
         (r"(?:自分は)?証拠を(\d+)つ得る", lambda m: [{"op": "ganar_pruebas", "n": int(m.group(1))}]),
         (r"相手に証拠を(\d+)つ与える", lambda m: [{"op": "ganar_pruebas", "n": int(m.group(1)), "quien": "rival"}]),
@@ -707,6 +762,39 @@ def _p_simple(s: str):
         (r"公開したカードがそれ以外の場合、(スリープ状態で)?登場させる",
          lambda m: [{"op": "revelada_destino", "destino": "entrar", "otra": True, "dormido": bool(m.group(1))}]),
         (r"〚捜査\s*(\d+)〛する", lambda m: [{"op": "investigar", "n": int(m.group(1))}]),
+        (r"相手はデッキのカードを上から(\d+)枚公開する", lambda m: [{"op": "revelar", "n": 1, "quien": "rival"}]),
+        (r"そのカードをデッキの上か下に移す", lambda m: [{"op": "revelada_destino", "destino": "arriba_o_fondo"}]),
+        (r"相手のFILEエリアにあるカードを上から(\d+)枚表向きにする", lambda m: [{"op": "ver_file_rival"}]),
+        (r"このターン中、次に自分の現場に登場したキャラは【疾風】の条件を無視できる", lambda m: [{"op": "rafaga_libre"}]),
+        (r"その【カットイン】の効果を無効にする", lambda m: [{"op": "anular_irrupcion"}]),
+        (r"AP\+(\d+)", lambda m: [{"op": "ap_objetivo", "valor": int(m.group(1))}]),
+        (r"相手とじゃんけんで勝敗を決める", lambda m: [{"op": "janken"}]),
+        (r"(?:自分の)?手札が(\d+)枚になるまで手札をリムーブする", lambda m: [{"op": "descartar_hasta", "n": int(m.group(1))}]),
+        (r"手札をすべてリムーブする", lambda m: [{"op": "descartar_hasta", "n": 0}]),
+        (r"自分と相手はリムーブエリアにあるすべてのカードをデッキの下に移す",
+         lambda m: [{"op": "descarte_a_mazo"}, {"op": "descarte_a_mazo", "quien": "rival"}]),
+        (r"「?自分のリムーブエリアにあるすべてのカードをデッキの下に移す", lambda m: [{"op": "descarte_a_mazo"}]),
+        (r"そのキャラがスリープ状態の場合、スタンさせる",
+         lambda m: [{"op": "ultima", "accion": "aturdir", "si": [("ultima_estado", "dormido")]}]),
+        (r"そのキャラがアクティブ状態の場合、スリープさせる",
+         lambda m: [{"op": "ultima", "accion": "dormir", "si": [("ultima_estado", "activo")]}]),
+        (r"リムーブしたカードのレベル1につき、AP\+(\d+)",
+         lambda m: [{"op": "ap_objetivo", "valor": int(m.group(1)), "por_nivel": True}]),
+        (r"(?:この効果|この【宣言】能力のコスト)によって【ヒラメキ】を持つ(.+?)が表向きになった場合、その【ヒラメキ】の効果を発動させる",
+         lambda m: _con_filtro(m.group(1), lambda f: [{"op": "activar_hirameki", "filtro": f, "max": None}])),
+        (r"この【宣言】能力のコストによって表向きになった【ヒラメキ】を持つ(.+?)を(\d+)枚まで選び、その【ヒラメキ】の効果を発動させる",
+         lambda m: _con_filtro(m.group(1), lambda f: [{"op": "activar_hirameki", "filtro": f, "max": int(m.group(2))}])),
+        (r"アクション終了時まで相手の【ヒラメキ】は発動しない", lambda m: [{"op": "bloquear", "que": ["inspiracion"]}]),
+        (r"自分のデッキのカードを上から(\d+)枚までリムーブする", lambda m: [{"op": "moler_hasta", "n": int(m.group(1))}]),
+        (r"自分のデッキのカードを下から(\d+)枚公開する", lambda m: [{"op": "revelar", "n": 1, "fondo": True}]),
+        (r"自分のデッキのカードを上から(\d+)枚見て、好きな順番でデッキの上か下に移す",
+         lambda m: [{"op": "mirar_ordenar", "n": int(m.group(1))}]),
+        (r"手札からカードを(\d+)枚まで好きな順番でデッキの下に移し、デッキをシャッフルする",
+         lambda m: [{"op": "elegir", "zona": ("mano", "propio"), "filtro": {"tipo": "carta"}, "max": int(m.group(1)),
+                     "min": 0, "accion": "fondo_mazo"}, {"op": "barajar"}]),
+        (r"移した枚数と同じ数のカードを引く", lambda m: [{"op": "robar_ultimas"}]),
+        (r"この推理によって自分は証拠を得ない", lambda m: [{"op": "anular_prueba_deduccion"}]),
+        (r"代わりにAP\+(\d+)", lambda m: [{"op": "irrupcion_alt", "ap": int(m.group(1))}]),
         (r"このキャラ以外のすべてのキャラを(リムーブする|スリープさせる|スタンさせる|デッキの下に移す)",
          lambda m: [{"op": "todas", "lado": "ambos", "filtro": {"tipo": "personaje", "no_esta": True},
                      **_verbo(m.group(1))}]),
@@ -813,6 +901,17 @@ def _p_elegir(s: str):
             varios = _verbo_multiple(verbo)
             if varios:
                 v, extra = varios[0], varios[1:]
+    mm = re.fullmatch(r"(自分の現場にいる.+?)(\d+)枚(?:の下に重ねる|にセットする)", verbo)
+    if mm and v is None:
+        (z2, l2), r2 = _zona(mm.group(1))
+        f2 = filtro(r2)
+        if f2 is not None:
+            if f2.get("tipo") == "carta":
+                f2["tipo"] = "personaje"
+            return [{"op": "elegir", "zona": (zona, lado), "filtro": f, "max": n,
+                     "min": 0 if m.group(3) else n, "accion": "nada"},
+                    {"op": "elegir", "zona": (z2, l2), "filtro": f2, "max": int(mm.group(2)),
+                     "min": int(mm.group(2)), "accion": "recibir_ultimas", "si": [("hecho",)]}]
     if v is None:
         return None
     if f.get("tipo") == "carta" and zona == "escena":
@@ -900,6 +999,14 @@ def frases(texto: str) -> list[str]:
 def _efecto(texto: str) -> list[dict]:
     """Texto de efecto completo → pasos (lo no entendido, como paso manual)."""
     pasos: list[dict] = []
+    m = re.search(r"〚捜査X〛する。Xは(.+?)の数に等しい。?", texto)
+    if m:
+        (zona, lado), resto = _zona(m.group(1))
+        f = filtro(resto)
+        if f is not None:
+            if f.get("tipo") == "carta" and zona == "escena":
+                f["tipo"] = "personaje"
+            return [{"op": "investigar_x", "zona": (zona, lado), "filtro": f}] + _efecto(texto[m.end():])
     i = texto.find("以下から")
     if i > 0 and re.match(r"以下から\d+つ選んで行う", texto[i:]):
         previo = texto[:i].rstrip("、")
@@ -959,9 +1066,34 @@ def _coste(texto: str) -> list[dict]:
             continue
         reglas = [
             (r"手札を(\d+)枚リムーブする", lambda m: {"op": "descartar_mano", "n": int(m.group(1))}),
-            (r"手札から(.+?)を(\d+)枚リムーブする",
+            (r"手札から、?(.+?)を(\d+)枚リムーブする",
              lambda m: (lambda f: f and {"op": "descartar_mano", "n": int(m.group(2)), "filtro": f})(filtro(m.group(1)))),
             (r"デッキのカードを上から(\d+)枚リムーブする", lambda m: {"op": "moler", "n": int(m.group(1)), "exacto": True}),
+            (r"このキャラか、(このキャラと同じ特徴を持つ|.+?の)キャラを(\d+)枚スリープさせる",
+             lambda m: (lambda f: f and {"op": "elegir", "zona": ("escena", "propio"),
+                                         "filtro": {"o": [{"tipo": "personaje", "solo_fuente": True, "estado": "activo"},
+                                                          dict(f, tipo="personaje", estado="activo")],
+                                                    "tipo": "personaje"},
+                                         "min": int(m.group(2)), "max": int(m.group(2)), "accion": "dormir"})(
+                 {"mismo_rasgo": True} if m.group(1).startswith("このキャラと") else filtro(m.group(1) + "キャラ"))),
+            (r"((?:レベル\d+以上の|アクティブ状態の)?.+?)を(\d+)枚(スリープ|スタン)させる",
+             lambda m: (lambda f: f and {"op": "elegir", "zona": ("escena", "propio"),
+                                         "filtro": dict(f, tipo="personaje", estado=f.get("estado", "activo")),
+                                         "min": int(m.group(2)), "max": int(m.group(2)),
+                                         "accion": "dormir" if m.group(3) == "スリープ" else "aturdir"})(filtro(m.group(1)))),
+            (r"このキャラ以外のキャラを(\d+)枚リムーブエリアに移す",
+             lambda m: {"op": "elegir", "zona": ("escena", "propio"), "filtro": {"tipo": "personaje", "no_esta": True},
+                        "min": int(m.group(1)), "max": int(m.group(1)), "accion": "retirar"}),
+            (r"ターン終了時までLP-(\d+)する",
+             lambda m: {"op": "esta", "accion": "mod", "campo": "lp", "valor": -int(m.group(1)), "hasta": "turno"}),
+            (r"リムーブエリアにある(.+?)を(\d+)枚好きな順番でデッキの下に移す",
+             lambda m: (lambda f: f and {"op": "elegir", "zona": ("descarte", "propio"), "filtro": f,
+                                         "min": int(m.group(2)), "max": int(m.group(2)),
+                                         "accion": "fondo_mazo"})(filtro(m.group(1)))),
+            (r"(?:自分の)?現場にいる(.+?)をリムーブする",
+             lambda m: (lambda f: f and {"op": "elegir", "zona": ("escena", "propio"),
+                                         "filtro": dict(f, tipo="personaje"), "min": 1, "max": 1,
+                                         "accion": "retirar"})(filtro(m.group(1)))),
             (r"裏向きの証拠を(\d+)つ表向きにする", lambda m: {"op": "voltear_pruebas", "n": int(m.group(1))}),
             (r"裏向きの証拠を(\d+)つ以上表向きにする",
              lambda m: {"op": "voltear_pruebas", "n": int(m.group(1)), "o_mas": True}),
@@ -982,7 +1114,7 @@ def _coste(texto: str) -> list[dict]:
                                          "min": int(m.group(2)), "max": int(m.group(2)), "accion": "fondo_mazo"})(
                  filtro(m.group(1)))),
             (r"証拠を事件レベルの数だけリムーブする", lambda m: {"op": "perder_pruebas_nivel"}),
-            (r"FILEエリアにあるカードを上から(\d+)枚リムーブする",
+            (r"(?:自分の)?FILEエリアにあるカードを上から(\d+)枚リムーブする",
              lambda m: {"op": "perder_file", "n": int(m.group(1))}),
             (r"このキャラに裏向きでセットされているカードを(\d+)枚リムーブする",
              lambda m: {"op": "quitar_debajo_esta", "n": int(m.group(1))}),
@@ -1208,12 +1340,18 @@ def interpretar_linea(linea: str, indice: int, tipo_carta: str) -> Habilidad:
         if m and tipo_carta == EVENTO and _claves(m.group(1)):
             h.clase, h.claves, h.fijada = CLAVE, _claves(m.group(1)), True
             return h
-        m = re.fullmatch(r"このイベントがセットされているキャラは「(.+)」を持つ。?", texto)
+        m = re.fullmatch(r"このイベントがセットされている(.+?の)?キャラは「(.+)」を持つ。?", texto)
         if m and tipo_carta == EVENTO:
-            interna = interpretar_linea(m.group(1), indice, "personaje")
+            interna = interpretar_linea(m.group(2), indice, "personaje")
             interna.texto, interna.condiciones = linea, h.condiciones + interna.condiciones
+            if m.group(1):
+                interna.condiciones = interna.condiciones + [("esta_filtro", filtro(m.group(1) + "キャラ"))]
             interna.fijada = True
             return interna
+        m = re.fullmatch(r"キャラにセットされていたこのイベントがリムーブエリアに置かれたとき、(.+)", texto)
+        if m and tipo_carta == EVENTO:
+            h.clase, h.evento, h.pasos = DISPARO, "fijada_retirada", _efecto(m.group(1))
+            return h
         if tipo_carta == EVENTO:
             h.clase = EVENTO_EFECTO
             # «このイベントは…場合に使用できる»: condición para poder jugarla

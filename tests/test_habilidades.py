@@ -82,6 +82,19 @@ ESPECIALES += [
     carta("Z12", nombre="探偵タウ", nivel=1, ap=1000,
           texto="自分のターンのメインフェイズ開始時、カードを1枚引く。"),
 ]
+ESPECIALES += [
+    # filtro «A か B»
+    carta("Z13", nombre="探偵ウプシロン", nivel=1, ap=1000,
+          texto="【登場時】〚特徴［警察］〛のキャラか〚特徴［怪盗］〛のキャラを1枚まで選び、スリープさせる。"),
+    # Evento fijado que hace algo al irse a la zona de retiradas
+    carta("Z14", nombre="謎の鍵", tipo="evento", nivel=1,
+          texto="キャラにセットされていたこのイベントがリムーブエリアに置かれたとき、カードを1枚引く。"),
+    # descartar hasta quedarse con N
+    carta("Z15", nombre="探偵ファイ", nivel=1, ap=1000, texto="【登場時】手札が2枚になるまで手札をリムーブする。"),
+    # «…と同じ数まで»
+    carta("Z16", nombre="探偵カイ", nivel=1, ap=1000, rasgos=["空手家"],
+          texto="【登場時】自分の現場にいる〚特徴［空手家］〛のキャラと同じ数まで相手の現場にいるキャラを選び、スリープさせる。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -458,3 +471,43 @@ def test_elegir_entre_dos_efectos_y_disparo_al_empezar_la_fase_principal():
     while m2.p.pendiente is not None and m2.p.pendiente.tipo == "efecto":
         m2.aplicar(m2.legales()[0])
     assert any("Se dispara una habilidad" in l for l in m2.p.log[-12:])
+
+
+def test_filtro_o_y_mismo_numero_que():
+    m = partida()
+    poli = dar(m, 1, "X02", "escena")
+    otro = dar(m, 1, "R01", "escena")
+    c = dar(m, 0, "Z13")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    m.aplicar(A.JugarCarta(0, c.uid))
+    assert set(m.p.pendiente.datos["opciones"]) == {poli.uid}
+    m2 = partida()
+    for _ in range(3):
+        dar(m2, 1, "R01", "escena")
+    k = dar(m2, 0, "Z16")
+    m2.j(0).file.append(m2.j(0).mazo.pop())
+    m2.aplicar(A.JugarCarta(0, k.uid))
+    assert m2.p.pendiente.datos["max"] == 1      # solo él mismo es 空手家
+
+
+def test_evento_fijado_dispara_al_retirarse_y_descartar_hasta_n():
+    m = partida()
+    pj = dar(m, 0, "R01", "escena")
+    ev = dar(m, 0, "Z14")
+    m.j(0).mano.remove(ev)
+    pj.debajo.append(ev)
+    mano = len(m.j(0).mano)
+    m._retirar_de_escena(pj)
+    while m.p.cola or m.p.pila:
+        m._procesar()
+        if m.p.pendiente is not None:
+            break
+    assert ev in m.j(0).descarte and len(m.j(0).mano) == mano + 1
+    m2 = partida()
+    c = dar(m2, 0, "Z15")
+    m2.j(0).file.append(m2.j(0).mazo.pop())
+    m2.aplicar(A.JugarCarta(0, c.uid))
+    d = m2.p.pendiente.datos
+    assert d["min"] == d["max"] == len(m2.j(0).mano) - 2
+    m2.aplicar(A.Elegir(0, tuple(d["opciones"][:d["min"]])))
+    assert len(m2.j(0).mano) == 2
