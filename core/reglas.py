@@ -256,6 +256,8 @@ class Motor(EfectosMixin):
             return f"Nivel {c.defn.nivel} mayor que las cartas en FILE ({limite})."
         if not self._color_ok(j, c):
             return "La carta no comparte color con tu Caso."
+        if c.defn.tipo == EVENTO and self._bloqueado(j, "evento"):
+            return "Este turno no puedes usar Eventos."
         if c.defn.tipo == EVENTO:
             for h in H.habilidades(c.defn):
                 if h.clase == H.EVENTO_EFECTO and not self._cumple(h.declarable_si, j.idx, c, {}):
@@ -289,7 +291,7 @@ class Motor(EfectosMixin):
         j.companero.estado = ACTIVO
         self._recalcular()
         for c in j.escena:
-            if not c.marca("no_reactivar"):
+            if not self._marca_vigente(c, "no_reactivar"):
                 self._activar(c)
         self._robar(j, 1)
         for _ in range(1 if p.turno == 1 else 2):
@@ -461,7 +463,8 @@ class Motor(EfectosMixin):
         return out
 
     def _puede_deducir(self, c: Carta) -> bool:
-        return c.estado == ACTIVO and (not self._recien_llegado(c) or self.tiene(c, RAPIDEZ))
+        return c.estado == ACTIVO and (not self._recien_llegado(c) or self.tiene(c, RAPIDEZ)) \
+            and not c.marca("sin_deduccion")
 
     def _objetivo_valido(self, atacante: Carta, t: Carta) -> bool:
         """p. 16: se elige un Personaje rival dormido o aturdido (o el que permita una habilidad)."""
@@ -478,7 +481,20 @@ class Motor(EfectosMixin):
                 and self._puede_atacar(atacante, personaje=True)]
 
     def _bloqueado(self, j: Jugador, que: str) -> bool:
-        return bool(self.p.usos.get(("bloqueo", j.idx, que)))
+        return bool(self.p.usos.get(("bloqueo", j.idx, que)) or self.p.usos.get(("bloqueo_accion", j.idx, que)))
+
+    def _marca_vigente(self, c: Carta, nombre: str) -> bool:
+        """Como c.marca, pero las de «mientras <carta> siga en escena» caducan si esa carta se fue."""
+        for m in c.mods:
+            if m.campo != "marca:" + nombre:
+                continue
+            if isinstance(m.hasta, str) and m.hasta.startswith("mientras:"):
+                x = self.p.carta(int(m.hasta.split(":")[1]))
+                if x in self.j(x.dueno).escena:
+                    return True
+                continue
+            return True
+        return False
 
     def _guardias(self, j: Jugador) -> list:
         return [c for c in j.escena if not c.marca("sin_guardia") and
@@ -689,6 +705,7 @@ class Motor(EfectosMixin):
         for ev in (H.EV_ACCION, H.EV_DEDUCE_O_ACCION, H.EV_ACCION_CASO if a.objetivo is None else H.EV_ACCION_PERSONAJE):
             self._emitir(ev, c)
         self.p.usos[("objetivo_accion",)] = a.objetivo
+        self.p.usos[("accion_hecha", c.uid)] = 1
         if a.objetivo is not None:
             self._emitir(H.EV_OBJETIVO, self.p.carta(a.objetivo))
         guardias = [x for x in self._guardias(rival) if x.uid != a.objetivo]
@@ -807,7 +824,7 @@ class Motor(EfectosMixin):
                     ct.defensor = c.uid
                 self._log(f"Disfraz: {self.nombre(c)} sustituye a {self.nombre(mio)} (AP {c.ap}).")
                 if not any(x.marca("sin_entrada_disfraz_rival") for x in self.j(self.p.rival(j.idx)).escena):
-                    self._disparar(H.ENTRADA_DISFRAZ, c)
+                    self._disparar(H.ENTRADA_DISFRAZ, c, ctx={"reemplazada": mio.uid})
                 self._emitir(H.EV_DISFRAZ, c)
             else:
                 raise ReglaError("Modo de Contacto desconocido.")
@@ -832,13 +849,23 @@ class Motor(EfectosMixin):
         atk, dfn = self.p.carta(ct.atacante), self.p.carta(ct.defensor)
         self.p.pendiente = None
         self.p.contacto = None
+        if atk not in self.j(atk.dueno).escena or dfn not in self.j(dfn.dueno).escena:
+            self._log("Un Personaje del Contacto ha dejado la escena: el Contacto termina.")
+            for c in (atk, dfn):
+                c.mods = [m for m in c.mods if m.hasta != HASTA_CONTACTO]
+            if atk in self.j(atk.dueno).escena:
+                self._emitir(H.EV_FIN_ACCION, atk)
+            return
         self._log(f"Comparación de AP: {atk.ap} contra {dfn.ap}.")
-        if atk.ap >= dfn.ap and dfn.marca("no_retirable_contacto"):
+        if atk.ap >= dfn.ap and self._protegido(dfn, True):
+            pass
+        elif atk.ap >= dfn.ap and dfn.marca("no_retirable_contacto"):
             self._log(f"{self.nombre(dfn)} no puede ser retirado por este Contacto.")
         elif atk.ap >= dfn.ap:
             self._por_contacto = True
             self._retirar_de_escena(dfn)
             self._por_contacto = False
+            self.p.usos[("gano_contacto", atk.uid)] = 1
             if atk in self.j(atk.dueno).escena:
                 self._disparar(H.DISPARO, atk, H.EV_GANA_CONTACTO)
             for x in list(self.j(atk.dueno).escena):

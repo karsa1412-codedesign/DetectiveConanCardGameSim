@@ -184,6 +184,12 @@ class EfectosMixin:
         if "sin_colores" in f and not set(d.colores) - set(f["sin_colores"]):
             return False
         nivel = c.nivel
+        if "estados" in f and c.estado not in f["estados"]:
+            return False
+        if f.get("accion_hecha") and not self.p.usos.get(("accion_hecha", c.uid)):
+            return False
+        if f.get("ap_igual_esta") and (fuente is None or c is fuente or c.ap != fuente.ap):
+            return False
         if "nivel_max" in f and nivel > f["nivel_max"]:
             return False
         if "nivel_min" in f and nivel < f["nivel_min"]:
@@ -316,6 +322,29 @@ class EfectosMixin:
         if tipo == "ultima_estado":
             u = ctx.get("ultima")
             return u is not None and self.p.carta(u).estado == c[1]
+        if tipo == "debajo_esta_n":
+            return fuente is not None and sum(1 for x in fuente.debajo
+                                              if self._encaja(x, c[1], fuente, jugador, ctx)) >= c[2]
+        if tipo == "no_hay_rival":
+            return not any(self._encaja(x, c[1], fuente, jugador, ctx) for x in r.escena)
+        if tipo == "n_ultimas":
+            return bool(ctx.get("hecho")) and len(ctx.get("ultimas", [])) >= c[1]
+        if tipo == "accion_hecha_esta":
+            return fuente is not None and bool(self.p.usos.get(("accion_hecha", fuente.uid)))
+        if tipo == "en_pruebas":
+            return sum(1 for x in j.pruebas if self._encaja(x, c[1], fuente, jugador, ctx)) >= c[2]
+        if tipo == "reemplazada":
+            u = ctx.get("reemplazada")
+            return u is not None and self._encaja(self.p.carta(u), c[1], fuente, jugador, ctx)
+        if tipo == "gano_contacto":
+            return fuente is not None and bool(self.p.usos.get(("gano_contacto", fuente.uid))) \
+                and fuente in self.j(fuente.dueno).escena
+        if tipo == "rival_contacto":
+            ct = self.p.contacto
+            if ct is None or fuente is None or fuente.uid not in (ct.atacante, ct.defensor):
+                return False
+            otro = self.p.carta(ct.defensor if fuente.uid == ct.atacante else ct.atacante)
+            return self._encaja(otro, c[1], fuente, jugador, ctx)
         if tipo == "nombres_presentes":
             zonas = list(j.escena) + (list(j.zona_companero) if c[2] else [])
             return all(any(self._mismo_nombre(n, x) for z in zonas for x in self.nombres_de(z)) for n in c[1])
@@ -380,6 +409,9 @@ class EfectosMixin:
         habilidades de todas las cartas en juego cuyo sujeto encaje con lo que ha pasado."""
         if jugador is None and c is not None:
             jugador = c.dueno
+        if evento == H.EV_FIN_ACCION:
+            for k in [k for k in self.p.usos if k and k[0] == "bloqueo_accion"]:
+                del self.p.usos[k]
         for r in list(self.p.usos.get(("retardados",), [])):
             x = self.p.carta(r["fuente"])
             if r["evento"] != evento:
@@ -556,6 +588,8 @@ class EfectosMixin:
                 raise self.Error(f"Elige entre {d['min']} y {d['max']} cartas.")
             if d.get("suma_nivel") is not None and sum(p.carta(u).defn.nivel for u in uids) > d["suma_nivel"]:
                 raise self.Error(f"La suma de niveles no puede pasar de {d['suma_nivel']}.")
+            if d.get("distintos") and not self._distintos_ok(d["distintos"], uids):
+                raise self.Error("Las cartas elegidas deben ser distintas (nombre o nivel).")
             p.pendiente = None
             getattr(self, "_tras_" + d["tras"])(e, d, [p.carta(u) for u in uids])
         elif modo in ("si_no", "opcion", "manual", "numero", "nombre"):
@@ -568,6 +602,13 @@ class EfectosMixin:
             getattr(self, "_tras_" + d["tras"])(e, d, a.opcion)
         self._procesar()
 
+    def _distintos_ok(self, que: str, uids) -> bool:
+        if que == "nivel":
+            vals = [self.p.carta(u).defn.nivel for u in uids]
+        else:
+            vals = [self.nombre_ja(self.p.carta(u)) for u in uids]
+        return len(set(vals)) == len(vals)
+
     def legales_efecto(self) -> list:
         d = self.p.pendiente.datos
         q = self.p.pendiente.jugador
@@ -577,6 +618,8 @@ class EfectosMixin:
                 combos = list(combinations(ops, n))
                 if d.get("suma_nivel") is not None:
                     combos = [x for x in combos if sum(self.p.carta(u).defn.nivel for u in x) <= d["suma_nivel"]]
+                if d.get("distintos"):
+                    combos = [x for x in combos if self._distintos_ok(d["distintos"], x)]
                 out += [A.Elegir(q, tuple(x)) for x in combos[:60]]
             return out
         if d["modo"] in ("si_no",):
@@ -650,6 +693,7 @@ class EfectosMixin:
 
     def _ef_moler(self, e, paso):
         j = self.j(self._quien(e, paso))
+        paso = dict(paso, n=min(paso["n"], len(j.mazo)) if paso["n"] >= 999 else paso["n"])
         for _ in range(paso["n"]):
             c = self._sacar_mazo(j)
             if c is None:
@@ -661,6 +705,10 @@ class EfectosMixin:
 
     def _ef_barajar(self, e, paso):
         self.p.rng.shuffle(self.j(e.jugador).mazo)
+
+    def _ef_companero(self, e, paso):
+        c = self.j(self._quien(e, paso)).companero
+        getattr(self, "_hacer_" + paso["accion"])(e, paso, c)
 
     def _ef_ganar(self, e, paso):
         self._fin(e.jugador, f"Efecto de {self.nombre(self.p.carta(e.fuente))}.")
@@ -946,8 +994,32 @@ class EfectosMixin:
         j.descarte.clear()
 
     def _ef_bloquear(self, e, paso):
+        clave = "bloqueo_accion" if paso.get("hasta") == "accion" else "bloqueo"
         for que in paso["que"]:
-            self.p.usos[("bloqueo", self.p.rival(e.jugador), que)] = 1
+            self.p.usos[(clave, self.p.rival(e.jugador), que)] = 1
+
+    def _ef_bloquear_propio(self, e, paso):
+        self.p.usos[("bloqueo", e.jugador, paso["que"])] = 1
+
+    def _ef_objetivo_accion(self, e, paso):
+        u = self.p.usos.get(("objetivo_accion",))
+        if u is None:
+            return
+        c = self.p.carta(u)
+        if self._zona_de(c) == "escena":
+            getattr(self, "_hacer_" + paso["accion"])(e, paso, c)
+
+    def _hacer_varios(self, e, paso, c):
+        for v in paso["verbos"]:
+            getattr(self, "_hacer_" + v["accion"])(e, v, c)
+
+    def _hacer_contacto_previo(self, e, paso, c):
+        previas = e.ctx.get("ultimas_previas") or []
+        if not previas or self.p.contacto is not None:
+            return
+        rival = self.p.carta(previas[0])
+        if c in self.j(c.dueno).escena and rival in self.j(rival.dueno).escena:
+            self._iniciar_contacto(c, rival)
 
     def _ef_revelar_mano(self, e, paso):
         j = self.j(e.jugador)
@@ -1089,6 +1161,7 @@ class EfectosMixin:
             e.ctx["suma_nivel"] = self._suma_ultimas(e) if lim == "ultimas" else lim
         else:
             e.ctx.pop("suma_nivel", None)
+        e.ctx["distintos"] = paso["filtro"].get("distintos")
         maximo = min(paso["max"], len(ops))
         minimo = min(paso["min"], maximo)
         e.ctx["paso_elegir"] = paso
@@ -1097,7 +1170,7 @@ class EfectosMixin:
             self._log("No hay ninguna carta válida para el efecto.")
             return
         if minimo == maximo == len(ops) and paso["zona"][1] != "ambos" and paso.get("accion") != "mod_o" \
-                and "suma_nivel" not in paso:
+                and "suma_nivel" not in paso and not paso["filtro"].get("distintos"):
             self._tras_elegir(e, {}, ops)    # no hay nada que decidir
             return
         detalle = {k: paso[k] for k in ("campo", "valor", "claves", "hasta", "tipo") if k in paso}
@@ -1105,11 +1178,11 @@ class EfectosMixin:
         self._pedir(e, e.jugador, {"modo": "elegir", "opciones": [c.uid for c in ops], "min": minimo,
                                    "max": maximo, "texto": "", "tras": "elegir", "zona": paso["zona"][0],
                                    "accion": paso.get("accion", ""), "detalle": detalle,
-                                   "suma_nivel": e.ctx.get("suma_nivel")})
+                                   "suma_nivel": e.ctx.get("suma_nivel"), "distintos": e.ctx.get("distintos")})
 
     def _tras_elegir(self, e, d, cartas):
         paso = e.ctx.pop("paso_elegir")
-        if paso.get("accion") == "recibir_ultimas":
+        if paso.get("accion") in ("recibir_ultimas", "contacto_previo"):
             e.ctx["ultimas_previas"] = list(e.ctx.get("ultimas", []))
         e.ctx["hecho"] = bool(cartas)
         e.ctx["ultima"] = cartas[-1].uid if cartas else None
@@ -1186,12 +1259,38 @@ class EfectosMixin:
             return
         fn(e, paso, c)
 
+    def _inmune(self, e, c) -> bool:
+        """«相手の能力や効果によってリムーブされず、スリープされず、スタンされない»."""
+        if c.marca("inmune_rival") and self.p.carta(e.fuente).dueno != c.dueno:
+            self._log(f"{self.nombre(c)} no se ve afectado por efectos del rival.")
+            return True
+        return False
+
+    def _protegido(self, c, por_rival: bool) -> bool:
+        """Evento fijado «…離れるとき、このイベントをリムーブし、そのキャラは…現場に残る»."""
+        if not por_rival or not c.marca("protegido_fijada"):
+            return False
+        for d in c.debajo:
+            if d.defn.tipo == EVENTO and any(op.get("marca") == "protegido_fijada"
+                                             for h in H.habilidades(d.defn) if h.fijada for op in h.continuas):
+                c.debajo.remove(d)
+                d.limpiar()
+                self.j(d.dueno).descarte.append(d)
+                self._log(f"{self.nombre(d)} se retira y {self.nombre(c)} se queda en escena.")
+                self._recalcular()
+                return True
+        return False
+
     def _hacer_dormir(self, e, paso, c):
+        if self._inmune(e, c):
+            return
         if c in self.j(c.dueno).escena and c.estado == ACTIVO:
             c.estado = DORMIDO
             self._log(f"{self.nombre(c)} se duerme.")
 
     def _hacer_aturdir(self, e, paso, c):
+        if self._inmune(e, c):
+            return
         if c in self.j(c.dueno).escena:
             c.estado = ATURDIDO
             self._log(f"{self.nombre(c)} queda aturdido.")
@@ -1206,6 +1305,8 @@ class EfectosMixin:
     def _hacer_retirar(self, e, paso, c):
         j = self.j(c.dueno)
         fuente = self.p.carta(e.fuente)
+        if self._zona_de(c) == "escena" and (self._inmune(e, c) or self._protegido(c, fuente.dueno != c.dueno)):
+            return
         if c.marca("inmune_evento_rival") and fuente.defn.tipo == EVENTO and fuente.dueno != c.dueno:
             self._log(f"{self.nombre(c)} no puede ser retirado por Eventos del rival.")
             return
@@ -1611,9 +1712,13 @@ class EfectosMixin:
         if paso.get("hasta") == "contacto":
             c.mods.append(Mod("marca:" + paso["marca"], 1, HASTA_CONTACTO))
             return
+        if paso.get("hasta") == "mientras":         # «このキャラが現場にいるかぎり»
+            c.mods.append(Mod("marca:" + paso["marca"], 1, f"mientras:{e.fuente}"))
+            self._log(f"{self.nombre(c)} recibe un efecto mientras {self.nombre(self.p.carta(e.fuente))} siga en escena.")
+            return
         hasta = f"fin_turno_de:{self.p.rival(e.jugador)}" if paso.get("hasta") == "turno_rival" else HASTA_TURNO
         c.mods.append(Mod("marca:" + paso["marca"], 1, hasta))
-        self._log(f"{self.nombre(c)} atrae las Acciones rivales.")
+        self._log(f"{self.nombre(c)} recibe un efecto.")
 
     def _hacer_boca_arriba(self, e, paso, c):
         c.boca_arriba = True
@@ -1851,6 +1956,8 @@ class EfectosMixin:
             for x in lado.escena:
                 if self._encaja(x, op["filtro"], c, j.idx, {}):
                     x.mods.append(Mod("marca:" + op["marca"], 1, HASTA_AURA))
+        elif tipo == "marca_esta":
+            c.mods.append(Mod("marca:" + op["marca"], 1, HASTA_AURA))
         elif tipo in ("solo_usar",):
             pass        # se consulta al jugar cartas (reglas._puede_jugar)
         elif tipo == "alias":

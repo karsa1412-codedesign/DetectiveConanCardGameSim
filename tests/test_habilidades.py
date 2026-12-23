@@ -104,6 +104,18 @@ ESPECIALES += [
     carta("Z18", nombre="探偵オメガ二", nivel=1, ap=1000,
           texto="【登場時】レベルの合計が3以下になるようにキャラを2枚まで選び、スタンさせる。"),
 ]
+ESPECIALES += [
+    # Evento fijado que protege a su Personaje
+    carta("Z19", nombre="謎の盾", tipo="evento", nivel=1,
+          texto="このイベントがセットされているキャラが相手の能力や効果、コンタクトによって現場から離れるとき、"
+                "このイベントをリムーブし、そのキャラは現場から離れる代わりに現場に残る。"),
+    # «mientras esta carta siga en escena»
+    carta("Z20", nombre="探偵ゼータ二", nivel=1, ap=1000,
+          texto="【登場時】キャラを1枚まで選び、スリープさせる。このキャラが現場にいるかぎり、選んだキャラはオートフェイズにアクティブにならない。"),
+    # elegir cartas de nombre distinto
+    carta("Z21", nombre="探偵イータ二", nivel=1, ap=1000,
+          texto="【登場時】自分のリムーブエリアにある、それぞれカード名の異なるキャラを2枚まで選び、手札に加える。"),
+]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
 COMP_ROJO = carta("PR", tipo="companero", nombre="相棒赤", lp=1, colores=("rojo",))
@@ -547,3 +559,39 @@ def test_sustitucion_y_suma_de_niveles():
     with pytest.raises(ReglaError):
         m3.aplicar(A.Elegir(0, (a.uid, b.uid)))
     assert all(sum(m3.p.carta(u).nivel for u in x.uids) <= 3 for x in m3.legales())
+
+
+def test_evento_fijado_protege_y_efecto_mientras_siga_en_escena():
+    m = partida()
+    pj = dar(m, 1, "R01", "escena")
+    escudo = dar(m, 1, "Z19")
+    m.j(1).mano.remove(escudo)
+    pj.debajo.append(escudo)
+    m._recalcular()
+    c = dar(m, 0, "X01", "escena")          # 【宣言】【スリープ】: retira AP5000 o menos
+    m.aplicar(A.Declarar(0, c.uid, 0))
+    m.aplicar(A.Elegir(0, (pj.uid,)))
+    assert pj in m.j(1).escena and escudo in m.j(1).descarte
+    m2 = partida()
+    rival = dar(m2, 1, "R01", "escena")
+    z = dar(m2, 0, "Z20")
+    m2.j(0).file.append(m2.j(0).mazo.pop())
+    m2.aplicar(A.JugarCarta(0, z.uid))
+    m2.aplicar(A.Elegir(0, (rival.uid,)))
+    assert m2._marca_vigente(rival, "no_reactivar")
+    m2._retirar_de_escena(z)
+    assert not m2._marca_vigente(rival, "no_reactivar")
+
+
+def test_elegir_cartas_con_nombres_distintos():
+    m = partida()
+    a = dar(m, 0, "R01", "descarte")
+    b = dar(m, 0, "R01", "descarte")
+    c = dar(m, 0, "R02", "descarte")
+    z = dar(m, 0, "Z21")
+    m.j(0).file.append(m.j(0).mazo.pop())
+    m.aplicar(A.JugarCarta(0, z.uid))
+    with pytest.raises(ReglaError):
+        m.aplicar(A.Elegir(0, (a.uid, b.uid)))
+    m.aplicar(A.Elegir(0, (a.uid, c.uid)))
+    assert a in m.j(0).mano and c in m.j(0).mano
