@@ -13,11 +13,11 @@ from core.reglas import ReglaError, nueva_partida
 
 
 def carta(cid, tipo="personaje", nombre=None, nivel=1, ap=1000, lp=1, rasgos=(), texto="", colores=("azul",),
-          caso=(5, 6)):
+          caso=(5, 6), mr=False):
     return CartaDef.desde_dict({
         "id": cid, "nombre": {"ja": nombre or cid, "es": nombre or cid}, "tipo": tipo, "colores": list(colores),
         "nivel": nivel, "ap": ap, "lp": lp, "rasgos_ja": list(rasgos), "texto": {"ja": texto},
-        "nivel_caso": list(caso)})
+        "nivel_caso": list(caso), "mr": mr})
 
 
 ESPECIALES = [
@@ -126,6 +126,15 @@ ESPECIALES += [
     # alias fuera de escena
     carta("Z24", nombre="探偵ミュー二", nivel=1, ap=1000,
           texto="現場以外のエリアにあるこのキャラは〚カード名［探偵アルファ］〛としても扱う。"),
+]
+ESPECIALES += [
+    # MR (p. 26)
+    carta("M01", nombre="名探偵MR一", nivel=1, ap=1000, mr=True,
+          texto="【宣言】【スリープ】：カードを1枚引く。"),
+    carta("M02", nombre="名探偵MR二", nivel=1, ap=1000, mr=True,
+          texto="【宣言】【ターン1】：カードを1枚引く。この能力はパートナーエリアでも宣言できる。"),
+    carta("M03", nombre="名探偵MR三", nivel=1, ap=1000, mr=True,
+          texto="【現場リムーブ時】カードを1枚引く。"),
 ]
 RELLENO = [carta(f"R{i:02d}", nombre=f"助手{i}", nivel=1, ap=1000 + 100 * i) for i in range(1, 15)]
 COMP_AZUL = carta("PA", tipo="companero", nombre="相棒青", lp=1)
@@ -631,3 +640,42 @@ def test_nivel_en_mano_verbo_a_elegir_y_alias_fuera_de_escena():
     x.turno_entrada = -5
     m3.j(0).escena.append(x)
     assert "探偵アルファ" not in m3.nombres_de(x)
+
+
+def test_mr_va_a_la_zona_de_companero_en_turno_rival_por_cualquier_via():
+    m = partida()
+    mr = dar(m, 1, "M03", "escena")
+    mano = len(m.j(1).mano)
+    c = dar(m, 0, "X01", "escena")            # turno del jugador 1 (índice 0): retira AP5000 o menos
+    m.aplicar(A.Declarar(0, c.uid, 0))
+    m.aplicar(A.Elegir(0, (mr.uid,)))
+    while m.p.pendiente is not None and m.p.pendiente.tipo == "efecto":
+        m.aplicar(m.legales()[0])
+    assert mr in m.j(1).zona_companero and mr not in m.j(1).descarte
+    assert len(m.j(1).mano) == mano + 1        # su 【現場リムーブ時】 se dispara igual
+    m2 = partida()
+    mr2 = dar(m2, 1, "M01", "escena")
+    z = dar(m2, 0, "Z23")
+    m2.j(0).file.append(m2.j(0).mazo.pop())
+    m2.aplicar(A.JugarCarta(0, z.uid))
+    m2.aplicar(A.Elegir(0, (mr2.uid,)))
+    m2.aplicar(A.Elegir(0, (), 1))             # al fondo del mazo…
+    assert mr2 in m2.j(1).zona_companero and mr2 not in m2.j(1).mazo   # …pero pasa a Compañero
+
+
+def test_mr_en_turno_propio_nueva_mr_y_habilidades_desde_companero():
+    m = partida()
+    mr = dar(m, 0, "M01", "escena")
+    m._retirar_de_escena(mr)                   # en su propio turno va a la zona de retiradas
+    assert mr in m.j(0).descarte
+    m2 = partida()
+    vieja = dar(m2, 0, "M01", "zona_companero")
+    nueva = dar(m2, 0, "M02")
+    m2.j(0).file.append(m2.j(0).mazo.pop())
+    m2.aplicar(A.JugarCarta(0, nueva.uid))
+    assert vieja in m2.j(0).descarte           # la MR anterior se retira
+    m3 = partida()
+    sin = dar(m3, 0, "M01", "zona_companero")
+    con = dar(m3, 0, "M02", "zona_companero")
+    assert m3._puede_declarar(m3.j(0), sin, H.habilidades(sin.defn)[0]) is not None
+    assert m3._puede_declarar(m3.j(0), con, H.habilidades(con.defn)[0]) is None

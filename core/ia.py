@@ -202,10 +202,10 @@ def _prioridad_eleccion(m: Motor, a: A.Elegir, yo: int) -> float:
     modo = d["modo"]
     if modo in ("si_no", "manual"):
         return 10 if a.opcion == 1 else 0
-    if modo == "opcion":
-        return 10 - a.opcion
     tras = d.get("tras")
-    if tras in ("descartar", "cambio"):        # perder cartas propias: las menos valiosas
+    if modo == "opcion":
+        return _prioridad_opcion(m, d, a.opcion, yo)
+    if tras in ("descartar", "cambio", "descartar_hasta", "devolver_robadas"):   # perder cartas propias
         return -sum(valor_carta(m.p.carta(u)) for u in a.uids)
     danina = d.get("accion") in DANINAS
     det = d.get("detalle", {})
@@ -223,6 +223,35 @@ def _prioridad_eleccion(m: Motor, a: A.Elegir, yo: int) -> float:
         else:
             s += v if propia else -v
     return s
+
+
+# de más a menos dañino para la carta que lo recibe
+_DANO = {"retirar": 6, "fondo_mazo": 5, "a_mano": 4, "boca_abajo": 3, "aturdir": 3, "dormir": 2,
+         "mod": 1, "nada": 0}
+
+
+def _prioridad_opcion(m: Motor, d: dict, k: int, yo: int) -> float:
+    """Elegir entre varias opciones con algo de criterio en lugar de quedarse siempre con la primera."""
+    tras = d.get("tras")
+    cartas = [m.p.carta(u) for u in d.get("cartas", []) if u is not None]
+    if tras == "o_verbos" and cartas:
+        dano = _DANO.get((d.get("verbos") or [None] * (k + 1))[k], 1)
+        ajena = all(c.dueno != yo for c in cartas)
+        return dano if ajena else -dano
+    if tras in ("arriba_o_fondo", "ordenar") and cartas:
+        # 0 = arriba, 1 = fondo: las buenas arriba de mi mazo y al fondo del mazo rival
+        buena = sum(valor_carta(c) for c in cartas) / len(cartas) >= 5
+        mia = cartas[0].dueno == yo
+        arriba = buena == mia
+        return 1 if (k == 0) == arriba else 0
+    if tras == "moler_hasta":
+        mazo = len(m.j(yo).mazo)
+        n = len(d.get("opciones", [])) - 1
+        objetivo = n if mazo > 15 else 0          # no arriesgarse a quedarse sin mazo
+        return -abs(k - objetivo)
+    if tras == "modo_varios":
+        return -k if k < len(d.get("opciones", [])) - 1 else -100   # «No hacer más» solo si no queda otra
+    return 10 - k
 
 
 def por_reglas(m: Motor, yo: int, rng: random.Random, despiste: float = 0.0) -> A.Accion:

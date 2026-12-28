@@ -195,16 +195,12 @@ class Motor(EfectosMixin):
             j.escena.remove(c)
         self._descartar_debajo(j, c)
         c.limpiar()
-        # p. 26: una MR que sale de escena en turno rival va a la zona de Compañero
-        if c.defn.mr and self.p.activo != c.dueno:
-            j.zona_companero.append(c)
-            self._log(f"{self.nombre(c)} (MR) pasa a la zona de Compañero.")
-        else:
-            j.descarte.append(c)
-            self._log(f"{self.nombre(c)} se retira de escena.")
+        j.descarte.append(c)
+        self._log(f"{self.nombre(c)} se retira de escena.")
+        # p. 26: aunque sea una MR que luego pase a la zona de Compañero, cuenta como retirada
         self._disparar(H.SALIDA, c, ctx={"por_contacto": getattr(self, "_por_contacto", False)})
-        if c in self.j(c.dueno).descarte:
-            self._emitir(H.EV_RETIRADO, c)
+        self._emitir(H.EV_RETIRADO, c)
+        self._mr_revisar()
 
     def _entrar(self, j: Jugador, c: Carta, retirar: int | None):
         if c.defn.tipo == EVENTO:
@@ -233,6 +229,8 @@ class Motor(EfectosMixin):
                     j.descarte.append(vieja)
                     self._log(f"{self.nombre(vieja)} (MR) se retira.")
                 else:
+                    # se retira «por habilidad» y no vuelve a la zona de Compañero
+                    self.p.usos[("mr_forzada", vieja.uid)] = 1
                     self._retirar_de_escena(vieja)
         c.turno_entrada = self.p.turno
         j.escena.append(c)
@@ -368,6 +366,7 @@ class Motor(EfectosMixin):
             raise ReglaError(f"Ahora decide el jugador {p.quien_decide() + 1}.")
         self._aplicar(a)
         self._procesar()
+        self._mr_revisar()
 
     def _aplicar(self, a: A.Accion):
         p = self.p
@@ -432,6 +431,8 @@ class Motor(EfectosMixin):
             elif pend.tipo == "contacto":
                 out.append(A.Contactar(q, None))
                 mio = self._propio_contacto(j)
+                if mio not in j.escena:          # ya dejó la escena: no hay nada que reforzar ni sustituir
+                    return out
                 for c in j.mano:
                     if self.irrupcion_valida(j, c, mio) is not None and not self._sin_irrupcion(j):
                         out.append(A.Contactar(q, c.uid, "irrupcion"))
@@ -829,6 +830,8 @@ class Motor(EfectosMixin):
                 raise ReglaError("La carta debe estar en tu mano.")
             propio = ct.atacante if self.p.carta(ct.atacante).dueno == j.idx else ct.defensor
             mio = self.p.carta(propio)
+            if mio not in j.escena:
+                raise ReglaError("Tu Personaje del Contacto ya no está en escena.")
             if a.modo == "irrupcion":
                 valor = self.irrupcion_valida(j, c, mio)
                 if valor is None or self._sin_irrupcion(j):

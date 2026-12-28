@@ -1652,7 +1652,8 @@ def interpretar_linea(linea: str, indice: int, tipo_carta: str) -> Habilidad:
     texto = normalizar(cuerpo)
     # notas de uso al final
     for pat, fn in [
-        (r"この能力はパートナーエリアでも(?:宣言できる|発動する)。?", lambda m: setattr(h, "zona_companero", True)),
+        (r"この(?:能力|【宣言】能力)は(?:現場でも)?パートナーエリアでも(?:宣言できる|発動する|有効になる|使用できる)。?",
+         lambda m: setattr(h, "zona_companero", True)),
         (r"この能力は(.+?)場合に宣言できる。?",
          lambda m: h.declarable_si.append(_condicion(m.group(1)) or ("desconocida", m.group(1)))),
     ]:

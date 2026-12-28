@@ -1,6 +1,6 @@
 # Habilidades que se aplican a mano
 
-Quedan **98 líneas** de habilidad (de unas 2.240) que la app no aplica sola. Cuando aparece una, la partida muestra su texto y el botón «Hecho»: aplícala con las herramientas manuales (mover cartas, dormir, activar, AP ±1000, Pruebas ±1…) y pulsa «Hecho».
+Quedan **97 líneas** de habilidad (de unas 2.240) que la app no aplica sola. Cuando aparece una, la partida muestra su texto y el botón «Hecho»: aplícala con las herramientas manuales (mover cartas, dormir, activar, AP ±1000, Pruebas ±1…) y pulsa «Hecho».
 
 Se quedan así a propósito: son casos de una sola carta con reglas muy particulares, o decisiones tan abiertas que automatizarlas daría más errores que hacerlas a mano.
 
@@ -78,7 +78,7 @@ Se quedan así a propósito: son casos de una sola carta con reglas muy particul
 - B10094
 - PR067
 
-## Otros casos únicos (una sola carta cada uno) (52)
+## Otros casos únicos (una sola carta cada uno) (51)
 
 - B01012
 - B03008
@@ -106,7 +106,6 @@ Se quedan así a propósito: son casos de una sola carta con reglas muy particul
 - B08014
 - B08043
 - B08055
-- B08062
 - B08069
 - B09005
 - B09027

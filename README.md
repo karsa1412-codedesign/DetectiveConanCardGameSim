@@ -166,7 +166,7 @@ instalador en `salida\` (necesita Inno Setup 6). Para probar el código sin comp
 | Robo de Prueba al Caso e Inspiración (opcional para su dueño) | Sí |
 | Reciclar el mazo y derrota sin descarte | Sí |
 | Rapidez, Asalto, Bala | Sí |
-| Reglas de MR | Básicas |
+| Reglas de MR (zona de Compañero en turno rival, una sola MR, habilidades desde Compañero) | Sí |
 | 【宣言】: condiciones, límite por turno, coste (dormir, mano, Pruebas boca arriba…) | Sí |
 | 【登場時】, 【疾風】, 【現場リムーブ時】, 【変装時】, Caso en Resolución, «cuando…» | Sí |
 | Condiciones de icono (Compañero, Caso, 絆, FILE, fase, turno) y palabras clave condicionadas | Sí |

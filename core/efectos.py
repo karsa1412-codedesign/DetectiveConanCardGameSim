@@ -156,6 +156,23 @@ class EfectosMixin:
                     return x
         return None
 
+    def _mr_revisar(self):
+        """p. 26: una MR que deja la escena en el turno rival, por la vía que sea (retirada, a la mano,
+        al mazo, debajo de otra carta…), llega a su destino y pasa enseguida a la zona de Compañero.
+        Así, lo que se dispara al retirarla se dispara igual."""
+        for j in self.p.jugadores:
+            prev = self.p.usos.get(("mr_escena", j.idx))
+            if prev is not None:
+                c = self.p.carta(prev)
+                forzada = self.p.usos.pop(("mr_forzada", c.uid), None)
+                if c not in j.escena and c not in j.zona_companero and self.p.activo != j.idx and not forzada \
+                        and self._zona_de(c) != "otra":
+                    self._quitar_de_zona_ext(j, c)
+                    c.limpiar()
+                    j.zona_companero.append(c)
+                    self._log(f"{self.nombre(c)} (MR) pasa a la zona de Compañero.")
+            self.p.usos[("mr_escena", j.idx)] = next((x.uid for x in j.escena if x.defn.mr), None)
+
     def _quitar_de_zona_ext(self, j, c: Carta):
         """Como _quitar_de_zona, pero también saca cartas fijadas bajo un Personaje."""
         if self._zona_de(c) == "debajo":
@@ -578,6 +595,7 @@ class EfectosMixin:
                     self._ef_manual(e, {"op": "manual", "texto": str(paso)})
                 else:
                     fn(e, paso)
+                    self._mr_revisar()
                 continue
             if p.cola:
                 # p. 22: primero las del jugador del turno
@@ -835,7 +853,8 @@ class EfectosMixin:
     def _preguntar_o(self, e, paso, uids):
         e.ctx["o_verbos"] = (paso, uids)
         self._pedir(e, e.jugador, {"modo": "opcion", "tras": "o_verbos", "texto": "",
-                                   "opciones": [self._describir_verbo(v) for v in paso["opciones"]]})
+                                   "opciones": [self._describir_verbo(v) for v in paso["opciones"]],
+                                   "verbos": [v.get("accion") for v in paso["opciones"]], "cartas": list(uids)})
 
     def _ef_esta(self, e, paso):
         c = self.p.carta(e.fuente)
@@ -1140,7 +1159,7 @@ class EfectosMixin:
         j = self.j(c.dueno)
         if paso["destino"] == "arriba_o_fondo":
             e.ctx["arriba_o_fondo"] = [c.uid]
-            self._pedir(e, e.jugador, {"modo": "opcion", "tras": "arriba_o_fondo", "texto": "",
+            self._pedir(e, e.jugador, {"modo": "opcion", "tras": "arriba_o_fondo", "texto": "", "cartas": list(e.ctx.get("arriba_o_fondo", [])),
                                        "opciones": ["Arriba del mazo", "Fondo del mazo"]})
             return
         if c not in j.mazo:
@@ -1283,7 +1302,7 @@ class EfectosMixin:
             for extra in paso.get("despues", []):
                 self._hacer(e, extra, c)
         if e.ctx.get("arriba_o_fondo"):
-            self._pedir(e, e.jugador, {"modo": "opcion", "tras": "arriba_o_fondo", "texto": "",
+            self._pedir(e, e.jugador, {"modo": "opcion", "tras": "arriba_o_fondo", "texto": "", "cartas": list(e.ctx.get("arriba_o_fondo", [])),
                                        "opciones": ["Arriba del mazo", "Fondo del mazo"]})
 
     def _describir_verbo(self, v: dict) -> str:
@@ -1586,7 +1605,7 @@ class EfectosMixin:
         if not e.ctx.get("ordenar"):
             return
         u = e.ctx["ordenar"][0]
-        self._pedir(e, e.jugador, {"modo": "opcion", "tras": "ordenar",
+        self._pedir(e, e.jugador, {"modo": "opcion", "tras": "ordenar", "cartas": [u],
                                    "texto": f"¿Dónde pones {self.nombre(self.p.carta(u))}?",
                                    "opciones": ["Arriba del mazo", "Fondo del mazo"]})
 
@@ -2021,7 +2040,7 @@ class EfectosMixin:
 
     def _puede_declarar(self, j, c: Carta, h) -> str | None:
         p = self.p
-        if c in j.zona_companero and not (h.zona_companero or c.defn.mr):
+        if c in j.zona_companero and not h.zona_companero:
             return "Esa habilidad no se puede declarar desde la zona de Compañero."
         if c not in j.escena and c is not j.caso and c not in j.zona_companero:
             return "La carta no está en tu escena."
@@ -2129,9 +2148,11 @@ class EfectosMixin:
                 if any(m.hasta == HASTA_AURA for m in c.mods):
                     c.mods = [m for m in c.mods if m.hasta != HASTA_AURA]
         for j in self.p.jugadores:
-            for c in list(j.escena):
+            for c in list(j.escena) + list(j.zona_companero):
                 for h in self.habs(c):
                     if h.clase != H.CONTINUA or not self._cumple(h.condiciones, j.idx, c, {}):
+                        continue
+                    if c in j.zona_companero and not h.zona_companero:
                         continue
                     for op in h.continuas:
                         if not self._cumple(op.get("si"), j.idx, c, {}):
