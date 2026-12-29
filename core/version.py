@@ -4,7 +4,7 @@ Para publicar una versión nueva: sube VERSION aquí y sube el cambio a la rama 
 GitHub Actions compila el instalador, crea la etiqueta v<VERSION> y lo publica;
 las apps instaladas lo detectan al arrancar.
 """
-VERSION = "0.22.0"
+VERSION = "0.22.1"
 
 # Repositorio de GitHub donde se publican las versiones («usuario/repositorio»).
 # Vacío = no se buscan actualizaciones. Se puede cambiar en config.ini, sección [actualizaciones].
@@ -12,7 +12,7 @@ REPO = "karsa1412-codedesign/DetectiveConanCardGameSim"
 
 # Servidor del proyecto con las traducciones comunes («https://…», sin barra final).
 # Vacío = no se descargan traducciones. Se puede cambiar en config.ini, sección [servidor], clave «url».
-SERVIDOR = ""
+SERVIDOR = "https://simconan.puntdepartida.net"
 
 # Nombre del instalador dentro de cada versión publicada
 PATRON_INSTALADOR = "SimuladorConan-Setup-{version}.exe"

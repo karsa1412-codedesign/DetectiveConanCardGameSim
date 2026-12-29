@@ -17,22 +17,22 @@ no hay ningún programa funcionando todo el rato ni base de datos.
 
 ## Pasos en cdmon
 
-1. **Crear el subdominio** en el panel de cdmon (por ejemplo `conan.tudominio.com`) y activar
+1. **Crear el subdominio** en el panel de cdmon (por ejemplo `simconan.puntdepartida.net`) y activar
    el certificado **SSL de Let's Encrypt**. La app solo se conecta por `https`.
 2. **Subir el contenido de `web/`** a la carpeta del subdominio, por FTP (FileZilla) o con el
    gestor de archivos del panel. Activa «mostrar archivos ocultos» para que se suban los `.htaccess`.
 3. **Cambiar la contraseña**: edita `privado/config.php` en el servidor y sustituye
    `CAMBIA-ESTO-POR-TU-FRASE` por una frase larga (mínimo 12 caracteres; mejor 4 o 5 palabras).
 4. **Comprobar**:
-   - `https://conan.tudominio.com/` → muestra la página informativa.
-   - `https://conan.tudominio.com/privado/config.php` → página en blanco o «Forbidden» (nunca la contraseña).
-   - `https://conan.tudominio.com/traducciones/indice.json` → «Not Found» hasta la primera publicación.
+   - `https://simconan.puntdepartida.net/` → muestra la página informativa.
+   - `https://simconan.puntdepartida.net/privado/config.php` → página en blanco o «Forbidden» (nunca la contraseña).
+   - `https://simconan.puntdepartida.net/traducciones/indice.json` → «Not Found» hasta la primera publicación.
 5. **En tu ordenador**, añade al `config.ini` de la app (la misma carpeta donde están ahora tus
    claves de DeepL):
 
    ```ini
    [servidor]
-   url = https://conan.tudominio.com
+   url = https://simconan.puntdepartida.net
    clave_publicar = (la misma frase que pusiste en privado/config.php)
    ```
 
