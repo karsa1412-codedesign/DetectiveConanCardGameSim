@@ -100,9 +100,12 @@ def test_descarga_verifica_firma(servidor, monkeypatch, tmp_path):
         actualizador.descargar(n)
 
 
-def test_spec_e_instalador_coherentes():
+def test_compilacion_e_instalador_coherentes():
     raiz = Path(__file__).resolve().parent.parent
     iss = (raiz / "instalador" / "SimuladorConan.iss").read_text(encoding="utf-8")
+    compilar = (raiz / "herramientas" / "compilar.py").read_text(encoding="utf-8")
+    assert 'Source: "..\\dist\\SimuladorConan\\*"' in iss and '"dist" / "SimuladorConan"' in compilar
+    assert 'LicenseFile: "licencia_es.txt"' in iss and (raiz / "instalador" / "licencia_es.txt").exists()
     from core.version import PATRON_INSTALADOR
     assert "OutputBaseFilename=" + PATRON_INSTALADOR.replace("{version}", "{#Version}").removesuffix(".exe") in iss
     assert "/RELAUNCH" in iss and "PrivilegesRequired=lowest" in iss

@@ -3,8 +3,11 @@
 # desde la pestaña Actions («Run workflow»).
 # 1. Mira si la versión ya existe; si existe, solo pasa las pruebas
 # 2. Pasa las pruebas
-# 3. Genera el .exe (PyInstaller) y el instalador (Inno Setup)
-# 4. Crea la versión en GitHub con el instalador y su SHA-256
+# 3. Compila el programa con Nuitka (código → C → ejecutable nativo), comprueba que arranca y
+#    genera el instalador (Inno Setup)
+# 4. Crea la versión con el instalador y su SHA-256. Si están configurados la variable
+#    REPO_PUBLICO y el secreto TOKEN_PUBLICAR, la versión se publica en ese repositorio público
+#    (solo descargas, sin código); si no, en este mismo.
 # Las apps instaladas la detectan al arrancar y se actualizan solas.
 name: Publicar versión
 
@@ -30,11 +33,11 @@ jobs:
         id: version
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.TOKEN_PUBLICAR || github.token }}
         run: |
           $v = python -c "from core.version import VERSION; print(VERSION)"
           echo "version=$v" >> $env:GITHUB_OUTPUT
-          gh release view "v$v" --repo "${{ github.repository }}" *> $null
+          gh release view "v$v" --repo "${{ vars.REPO_PUBLICO || github.repository }}" *> $null
           if ($LASTEXITCODE -eq 0) {
             echo "nueva=false" >> $env:GITHUB_OUTPUT
             echo "La versión $v ya está publicada: solo se pasan las pruebas."
@@ -45,16 +48,24 @@ jobs:
           $global:LASTEXITCODE = 0
 
       - name: Instalar dependencias
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt nuitka ordered-set zstandard
 
       - name: Pruebas
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests -q
 
-      - name: Compilar el programa
+      - name: Compilar el programa (Nuitka)
         if: steps.version.outputs.nueva == 'true'
-        run: python -m PyInstaller --noconfirm --clean SimuladorConan.spec
+        run: python herramientas/compilar.py
+
+      - name: Comprobar que el programa compilado arranca
+        if: steps.version.outputs.nueva == 'true'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\SimuladorConan\SimuladorConan.exe" -ArgumentList "--comprobar" -Wait -PassThru
+          echo "Código de salida: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
 
       - name: Instalar Inno Setup
         if: steps.version.outputs.nueva == 'true'
@@ -72,12 +83,14 @@ jobs:
         if: steps.version.outputs.nueva == 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.TOKEN_PUBLICAR || github.token }}
+          REPO_DESTINO: ${{ vars.REPO_PUBLICO || github.repository }}
         run: |
           $v = "${{ steps.version.outputs.version }}"
           $notas = if (Test-Path "notas\$v.md") { "notas\$v.md" } else { $null }
-          if ($notas) {
-            gh release create "v$v" "salida\SimuladorConan-Setup-$v.exe" "salida\SimuladorConan-Setup-$v.exe.sha256" --target "${{ github.sha }}" --title "Versión $v" --notes-file $notas
-          } else {
-            gh release create "v$v" "salida\SimuladorConan-Setup-$v.exe" "salida\SimuladorConan-Setup-$v.exe.sha256" --target "${{ github.sha }}" --title "Versión $v" --generate-notes
-          }
+          $opts = @("v$v", "salida\SimuladorConan-Setup-$v.exe", "salida\SimuladorConan-Setup-$v.exe.sha256",
+                    "--repo", $env:REPO_DESTINO, "--title", "Versión $v")
+          # en el repositorio de código la etiqueta apunta a este commit; en el de descargas, a su rama principal
+          if ($env:REPO_DESTINO -eq "${{ github.repository }}") { $opts += @("--target", "${{ github.sha }}") }
+          if ($notas) { $opts += @("--notes-file", $notas) } else { $opts += @("--notes", "Versión $v") }
+          gh release create @args

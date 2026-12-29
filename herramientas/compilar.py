@@ -6,6 +6,7 @@ dist/SimuladorConan/, que es lo que empaqueta el instalador (instalador/Simulado
 Con Nuitka el código no viaja como Python dentro del instalador, sino compilado: mucho más
 difícil de leer que con PyInstaller.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,9 @@ def compilar() -> int:
            "--copyright=Todos los derechos reservados",
            "app.py"]
     if sys.platform == "win32":
-        cmd[3:3] = ["--windows-console-mode=disable", "--msvc=latest"]
+        cmd[3:3] = ["--windows-console-mode=disable"]
+        if os.environ.get("CI"):
+            cmd.insert(3, "--msvc=latest")   # en GitHub; en casa Nuitka usa o descarga un compilador
         icono = RAIZ / "instalador" / "icono.ico"
         if icono.exists():
             cmd.insert(3, f"--windows-icon-from-ico={icono}")
