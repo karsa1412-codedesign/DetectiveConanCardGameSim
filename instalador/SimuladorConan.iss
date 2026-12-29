@@ -33,8 +33,8 @@ UninstallDisplayName=Simulador Detective Conan
 UninstallDisplayIcon={app}\SimuladorConan.exe
 
 [Languages]
-Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
-Name: "ca"; MessagesFile: "compiler:Languages\Catalan.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"; LicenseFile: "licencia_es.txt"
+Name: "ca"; MessagesFile: "compiler:Languages\Catalan.isl"; LicenseFile: "licencia_ca.txt"
 
 [Tasks]
 Name: "escritorio"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

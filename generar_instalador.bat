@@ -18,7 +18,8 @@ set QT_QPA_PLATFORM=offscreen
 python -m pytest tests -q || (echo. & echo  Las pruebas han fallado: no genero el instalador. & goto :error)
 set QT_QPA_PLATFORM=
 
-python -m PyInstaller --noconfirm --clean SimuladorConan.spec || goto :error
+python -m pip install --upgrade nuitka ordered-set zstandard || goto :error
+python herramientas\compilar.py || goto :error
 
 set ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe
 if not exist "%ISCC%" set ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe

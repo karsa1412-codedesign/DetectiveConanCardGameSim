@@ -1,0 +1,26 @@
+﻿SIMULADOR DETECTIVE CONAN — LICENCIA DE USO
+
+Proyecto de fans, no oficial. No está afiliado, patrocinado ni aprobado por los titulares de
+Detective Conan ni de su juego de cartas.
+
+1. Titularidad. El programa (código, diseño de la interfaz, logotipo del simulador y demás
+   elementos propios) es obra de su autor. Todos los derechos reservados.
+
+2. Lo que puedes hacer. Instalar y usar el programa en tus ordenadores para jugar, de forma
+   personal y gratuita.
+
+3. Lo que no puedes hacer, salvo permiso por escrito del autor:
+   - copiar, redistribuir, vender, alquilar o publicar el programa o partes de él;
+   - descompilar, desensamblar o intentar obtener su código fuente, salvo en lo que la ley
+     aplicable lo permita expresamente;
+   - modificarlo o crear obras derivadas a partir de él.
+
+4. Cartas e imágenes. El programa no incluye cartas, textos ni imágenes oficiales. Cada usuario
+   los descarga desde la web oficial para su uso personal. Los nombres, imágenes y marcas del
+   juego pertenecen a sus titulares.
+
+5. Sin garantía. El programa se ofrece «tal cual», sin garantía de ningún tipo. El autor no
+   responde de los daños que pueda causar su uso.
+
+6. El autor puede cambiar estas condiciones en versiones futuras. Si no las aceptas, no instales
+   el programa.
