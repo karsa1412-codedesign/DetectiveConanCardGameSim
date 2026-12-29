@@ -1,0 +1,26 @@
+﻿SIMULADOR DETECTIVE CONAN — LLICÈNCIA D'ÚS
+
+Projecte de fans, no oficial. No està afiliat, patrocinat ni aprovat pels titulars de
+Detective Conan ni del seu joc de cartes.
+
+1. Titularitat. El programa (codi, disseny de la interfície, logotip del simulador i altres
+   elements propis) és obra del seu autor. Tots els drets reservats.
+
+2. El que pots fer. Instal·lar i fer servir el programa als teus ordinadors per jugar, de manera
+   personal i gratuïta.
+
+3. El que no pots fer, llevat de permís per escrit de l'autor:
+   - copiar, redistribuir, vendre, llogar o publicar el programa o parts d'ell;
+   - descompilar, desassemblar o intentar obtenir-ne el codi font, excepte en allò que la llei
+     aplicable ho permeti expressament;
+   - modificar-lo o crear-ne obres derivades.
+
+4. Cartes i imatges. El programa no inclou cartes, textos ni imatges oficials. Cada usuari les
+   descarrega des del web oficial per al seu ús personal. Els noms, imatges i marques del joc
+   pertanyen als seus titulars.
+
+5. Sense garantia. El programa s'ofereix «tal com és», sense cap garantia. L'autor no respon dels
+   danys que en pugui causar l'ús.
+
+6. L'autor pot canviar aquestes condicions en versions futures. Si no les acceptes, no instal·lis
+   el programa.
