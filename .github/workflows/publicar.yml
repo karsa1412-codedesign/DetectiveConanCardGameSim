@@ -93,4 +93,4 @@ jobs:
           # en el repositorio de código la etiqueta apunta a este commit; en el de descargas, a su rama principal
           if ($env:REPO_DESTINO -eq "${{ github.repository }}") { $opts += @("--target", "${{ github.sha }}") }
           if ($notas) { $opts += @("--notes-file", $notas) } else { $opts += @("--notes", "Versión $v") }
-          gh release create @args
+          gh release create @opts
