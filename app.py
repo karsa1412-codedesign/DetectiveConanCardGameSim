@@ -8,6 +8,10 @@ import random
 import sys
 from pathlib import Path
 
+# Compilado con Nuitka: se comporta como un programa empaquetado (rutas junto al .exe, actualizaciones)
+if "__compiled__" in globals():
+    sys.frozen = True
+
 
 def carpeta_base() -> Path:
     """Junto al .exe cuando está empaquetado; junto a este archivo si no."""
@@ -34,10 +38,34 @@ def prueba(n: int):
         print(f"Partida {s + 1}: {m.p.turno} turnos · gana el jugador {m.p.ganador + 1} ({m.p.motivo})")
 
 
+def comprobar() -> int:
+    """Arranque sin ventana visible para comprobar un ejecutable recién compilado: carga la interfaz,
+    los textos, el catálogo de demostración y juega una partida corta. Devuelve 0 si todo va bien."""
+    import os
+    import tempfile
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ["SIMULADOR_SIN_INTRO"] = "1"
+    prueba(2)
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from core.rutas import Rutas
+    from gui.ventana import Ventana
+    app = QApplication(sys.argv)
+    v = Ventana(Rutas(carpeta_base(), Path(tempfile.mkdtemp(prefix="simconan_"))))
+    v.show()
+    QTimer.singleShot(1500, app.quit)
+    app.exec()
+    v.close()
+    print("COMPROBACION_OK", flush=True)
+    os._exit(0)          # sin esperar a los hilos de red (actualizaciones, traducciones)
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--prueba":
         prueba(int(sys.argv[2]))
         return
+    if len(sys.argv) >= 2 and sys.argv[1] == "--comprobar":
+        sys.exit(comprobar())
     from PySide6.QtWidgets import QApplication
     from gui.ventana import Ventana
     if sys.platform == "win32":

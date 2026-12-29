@@ -16,3 +16,4 @@ __pycache__/
 # traducciones publicadas en pruebas locales
 /servidor/web/traducciones/*.json
 /servidor/web/traducciones/.cerrojo
+/build_nuitka/
