@@ -1,0 +1,20 @@
+# Las traducciones se sirven como archivos estáticos, sin ejecutar nada
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+RemoveHandler .php .phtml .php3 .php4 .php5 .php7 .php8
+<FilesMatch "\.(php|phtml|phar)$">
+    Require all denied
+</FilesMatch>
+Options -Indexes
+AddType application/json .json
+AddDefaultCharset utf-8
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE application/json
+</IfModule>
+<IfModule mod_headers.c>
+    # el índice se revisa siempre; los archivos de idioma pueden guardarse en caché
+    <Files "indice.json">
+        Header set Cache-Control "no-cache"
+    </Files>
+</IfModule>

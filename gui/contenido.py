@@ -115,7 +115,35 @@ class PaginaContenido(QWidget):
 
     def _tab_traduccion(self):
         w = QWidget()
-        l = QVBoxLayout(w)
+        raiz = QVBoxLayout(w)
+        # --- vista de usuario: las traducciones llegan solas del servidor
+        self.caja_usuario = QWidget()
+        lu = QVBoxLayout(self.caja_usuario)
+        lu.setContentsMargins(0, 0, 0, 0)
+        self.lbl_srv = QLabel()
+        self.lbl_srv.setWordWrap(True)
+        self.lbl_srv.setStyleSheet(tema.SUBTITULO)
+        lu.addWidget(self.lbl_srv)
+        self.lbl_srv_estado = QLabel()
+        self.lbl_srv_estado.setWordWrap(True)
+        lu.addWidget(self.lbl_srv_estado)
+        fu = QHBoxLayout()
+        self.btn_srv_buscar = QPushButton()
+        self.btn_srv_buscar.setObjectName("primario")
+        self.btn_srv_buscar.clicked.connect(self.buscar_traducciones)
+        self.btn_revisar_u = QPushButton()
+        self.btn_revisar_u.clicked.connect(self.v.ir_a_traducciones)
+        fu.addWidget(self.btn_srv_buscar)
+        fu.addWidget(self.btn_revisar_u)
+        fu.addStretch()
+        lu.addLayout(fu)
+        raiz.addWidget(self.caja_usuario)
+        # --- vista de administrador: DeepL y publicar
+        self.caja_admin = QWidget()
+        l = QVBoxLayout(self.caja_admin)
+        l.setContentsMargins(0, 0, 0, 0)
+        raiz.addWidget(self.caja_admin)
+        raiz.addStretch()
         self.lbl_trad = QLabel()
         self.lbl_trad.setWordWrap(True)
         self.lbl_trad.setStyleSheet(tema.SUBTITULO)
@@ -123,6 +151,7 @@ class PaginaContenido(QWidget):
         self.rejilla = QGridLayout()
         l.addLayout(self.rejilla)
         self.filas_idioma = {}
+        self.botones_publicar = {}
         idiomas = ["general"] + [i for i in DEEPL_IDIOMAS]
         for r, idi in enumerate(idiomas):
             nombre = QLabel()
@@ -137,11 +166,15 @@ class PaginaContenido(QWidget):
             traducir.setObjectName("primario")
             traducir.clicked.connect(lambda _=False, i=idi: self.traducir(i))
             traducir.setVisible(idi != "general")
-            for c, wdg in enumerate((nombre, clave, probar, traducir, info)):
+            publicar = QPushButton()
+            publicar.clicked.connect(lambda _=False, i=idi: self.publicar(i))
+            publicar.setVisible(False)
+            for c, wdg in enumerate((nombre, clave, probar, traducir, publicar, info)):
                 self.rejilla.addWidget(wdg, r, c)
             self.filas_idioma[idi] = (nombre, clave, probar, traducir, info)
+            self.botones_publicar[idi] = publicar
         self.rejilla.setColumnStretch(1, 2)
-        self.rejilla.setColumnStretch(4, 3)
+        self.rejilla.setColumnStretch(5, 3)
         fila = QHBoxLayout()
         self.btn_guardar_claves = QPushButton()
         self.btn_guardar_claves.clicked.connect(self.guardar_claves)
@@ -155,7 +188,6 @@ class PaginaContenido(QWidget):
         fila.addStretch()
         fila.addWidget(self.btn_guardar_claves)
         l.addLayout(fila)
-        l.addStretch()
         self.tabs.addTab(w, "")
 
     # ------------------------------------------------------------ refresco
@@ -178,6 +210,17 @@ class PaginaContenido(QWidget):
         self.btn_guardar_claves.setText(tx("trad_guardar"))
         self.chk_ver.setText(tx("trad_ver_claves"))
         self.btn_revisar.setText(tx("trad_revisar"))
+        admin = self.v.cfg.es_admin()
+        self.caja_admin.setVisible(admin)
+        self.lbl_srv.setText(tx("srv_intro_admin" if admin else "srv_intro"))
+        self.btn_srv_buscar.setText(tx("srv_buscar"))
+        self.btn_revisar_u.setText(tx("trad_revisar"))
+        self.btn_revisar_u.setVisible(not admin)
+        self.lbl_srv_estado.setText(self._estado_servidor())
+        puede_publicar = bool(self.v.cfg.clave_publicar() and self.v.cfg.url_servidor())
+        for idi, b in self.botones_publicar.items():
+            b.setText(tx("srv_publicar"))
+            b.setVisible(puede_publicar and idi != "general")
         cartas = self.v.catalogo_local.cartas
         for idi, (nombre, clave, probar, traducir, info) in self.filas_idioma.items():
             nombre.setText(tx("trad_clave_general") if idi == "general" else NOMBRES_IDIOMA.get(idi, idi))
@@ -277,6 +320,8 @@ class PaginaContenido(QWidget):
                 cat.integrar(cod, nombres.get(cod, cod), cartas)
                 cat.guardar()
                 nuevas_total += cartas
+            self.v.aplicar_traducciones(cat.cartas)      # las cartas nuevas ya salen traducidas
+            cat.guardar()
             if con_img and not parar():
                 descarga.descargar_imagenes(nuevas_total, carpeta, prog, parar)
             return len(nuevas_total)
@@ -285,6 +330,62 @@ class PaginaContenido(QWidget):
             self.estado.setText(self.v.tx("cont_hecho", n=n))
             self.v.recargar_catalogo()
             self.refrescar()
+        self._lanzar(fn, fin)
+
+    # ------------------------------------------------------------ servidor
+
+    def _estado_servidor(self) -> str:
+        tx = self.v.tx
+        if not self.v.cfg.url_servidor():
+            return tx("srv_sin_url")
+        from datos.servidor import fecha_capa
+        partes = []
+        for idi in DEEPL_IDIOMAS:
+            f = fecha_capa(self.v.rutas.datos_usuario, idi)
+            if f:
+                partes.append(f"{NOMBRES_IDIOMA.get(idi, idi)}: {f[:10]}")
+        return tx("srv_estado", lista=" · ".join(partes)) if partes else tx("srv_sin_descargas")
+
+    def buscar_traducciones(self):
+        self.estado.setText(self.v.tx("srv_buscando"))
+
+        def fin(r):
+            tx = self.v.tx
+            if r == "sin_servidor":
+                self.estado.setText(tx("srv_sin_url"))
+            elif isinstance(r, str) and r.startswith("error:"):
+                self.estado.setText("")
+                QMessageBox.warning(self, tx("titulo"), tx("srv_error", e=r[6:]))
+            elif r:
+                self.estado.setText(tx("srv_nuevas", lista=", ".join(NOMBRES_IDIOMA.get(i, i) for i in r)))
+            else:
+                self.estado.setText(tx("srv_al_dia"))
+            self.refrescar()
+        self.v.sincronizar_traducciones(silencioso=False, al_terminar=fin)
+
+    def publicar(self, idi: str):
+        tx = self.v.tx
+        cat = self.v.catalogo_local
+        if not cat.cartas:
+            QMessageBox.information(self, tx("titulo"), tx("trad_sin_cartas"))
+            return
+        datos = self.v.traductor(idi, None).publicacion(cat.cartas)
+        n = sum(len(v) for v in datos.values())
+        if QMessageBox.question(self, tx("titulo"),
+                                tx("srv_confirmar", n=n, idioma=NOMBRES_IDIOMA.get(idi, idi))) != QMessageBox.Yes:
+            return
+        url, clave = self.v.cfg.url_servidor(), self.v.cfg.clave_publicar()
+
+        def fn(prog, parar):
+            from datos.servidor import ClienteServidor
+            prog(tx("srv_publicando"), 0.3)
+            r = ClienteServidor(url).publicar(idi, datos, clave)
+            prog("", 0.8)
+            return r
+
+        def fin(r):
+            self.estado.setText(tx("srv_publicado", cambios=r.get("cambios", 0), entradas=r.get("entradas", 0)))
+            self.v.sincronizar_traducciones(al_terminar=lambda _r: self.refrescar())
         self._lanzar(fn, fin)
 
     def _elegir_carpeta(self):

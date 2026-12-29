@@ -1,0 +1,4 @@
+Options -Indexes
+<Files ".htaccess">
+    Require all denied
+</Files>

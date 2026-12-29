@@ -75,6 +75,21 @@ class Config:
         propia = sec.get(idioma, "")
         return propia if (propia or exacta) else sec.get("general", "")
 
+    # --- servidor de traducciones
+    def url_servidor(self) -> str:
+        from core.version import SERVIDOR
+        sec = self.cp["servidor"] if "servidor" in self.cp else {}
+        return (sec.get("url", "") or SERVIDOR).strip().rstrip("/")
+
+    def clave_publicar(self) -> str:
+        sec = self.cp["servidor"] if "servidor" in self.cp else {}
+        return sec.get("clave_publicar", "").strip()
+
+    def es_admin(self) -> bool:
+        """El administrador traduce con DeepL y publica; el resto solo descarga."""
+        sec = self.cp["deepl"] if "deepl" in self.cp else {}
+        return bool(self.clave_publicar() or any(v.strip() for v in sec.values()))
+
     def poner_clave_deepl(self, idioma: str, clave: str):
         if "deepl" not in self.cp:
             self.cp["deepl"] = {}
@@ -596,6 +611,49 @@ class Ventana(QMainWindow):
         self.intro = None
         self.act.ofrecer_importar_si_nuevo()
         self.act.al_arrancar()
+        self.sincronizar_traducciones(silencioso=True)
+
+    # ---------------------------------------------------------------- traducciones del servidor
+
+    def idiomas_traducidos(self) -> list[str]:
+        """Idiomas con alguna traducción disponible (del servidor o propia)."""
+        from datos.traduccion import DEEPL_IDIOMAS
+        carpeta = self.rutas.datos_usuario / "traducciones"
+        return [i for i in DEEPL_IDIOMAS
+                if (carpeta / f"servidor_{i}.json").exists() or (carpeta / f"{i}.json").exists()]
+
+    def aplicar_traducciones(self, cartas: list, idiomas=None):
+        for idi in (idiomas if idiomas is not None else self.idiomas_traducidos()):
+            try:
+                self.traductor(idi, None).aplicar(cartas)
+            except Exception:
+                pass
+
+    def sincronizar_traducciones(self, silencioso=True, al_terminar=None):
+        """Descarga en segundo plano las traducciones nuevas del servidor y las aplica a las cartas."""
+        url = self.cfg.url_servidor()
+        if not url or (getattr(self, "_hilo_trad", None) is not None and self._hilo_trad.isRunning()):
+            if al_terminar:
+                al_terminar(None if url else "sin_servidor")
+            return
+        from datos import servidor
+        from .actualizaciones import _Hilo
+        base = self.rutas.datos_usuario
+        self._hilo_trad = _Hilo(lambda h: servidor.sincronizar(base, url))
+
+        def hecho(cambiados):
+            if cambiados and self.catalogo_local.cartas:
+                self.aplicar_traducciones(self.catalogo_local.cartas, cambiados)
+                self.catalogo_local.guardar()
+                self.recargar_catalogo()
+                if hasattr(self, "pag_contenido"):
+                    self.pag_contenido.refrescar()
+            if al_terminar:
+                al_terminar(cambiados)
+
+        self._hilo_trad.hecho.connect(hecho)
+        self._hilo_trad.fallo.connect(lambda e: al_terminar("error:" + e) if al_terminar else None)
+        self._hilo_trad.start()
 
     def _toggle_intro(self, valor: bool):
         self.cfg.g["intro"] = "si" if valor else "no"

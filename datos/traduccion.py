@@ -201,6 +201,9 @@ class Traductor:
             self.cache.update(json.loads(self.ruta_cache.read_text(encoding="utf-8")))
         for tipo in ("nombres", "rasgos", "textos"):
             self.cache.setdefault("manual", {}).setdefault(tipo, {})
+        # traducciones comunes descargadas del servidor del proyecto (ver datos/servidor.py)
+        from datos.servidor import cargar_capa
+        self.servidor = cargar_capa(base_datos, idioma)
         self.enviados = 0
 
     def guardar_cache(self):
@@ -220,7 +223,8 @@ class Traductor:
             yield lote
 
     def _traducir_lista(self, tipo: str, originales: list[str], preparar, progreso, parar, base, peso):
-        pendientes = [o for o in dict.fromkeys(originales) if o and o not in self.cache[tipo]]
+        pendientes = [o for o in dict.fromkeys(originales)
+                      if o and o not in self.cache[tipo] and o not in self.servidor[tipo]]
         hechos = 0
         for lote in self._lotes(pendientes):
             if parar():
@@ -238,18 +242,23 @@ class Traductor:
     def _manual(self, tipo: str, ja: str) -> str | None:
         return self.cache["manual"][tipo].get(ja)
 
+    def _srv(self, tipo: str, ja: str) -> str | None:
+        return self.servidor[tipo].get(ja)
+
+    def _sin_manual_nombre(self, ja: str) -> str | None:
+        return self._srv("nombres", ja) or self.glosario.nombre(ja) or self.cache["nombres"].get(ja)
+
     def nombre(self, ja: str) -> str:
-        return self._manual("nombres", ja) or self.glosario.nombre(ja) or self.cache["nombres"].get(ja) or ja
+        return self._manual("nombres", ja) or self._sin_manual_nombre(ja) or ja
 
     # --- correcciones a mano
     def traduccion_actual(self, tipo: str, ja: str) -> str:
         """Lo que se muestra ahora para ese texto japonés (manual > glosario > DeepL)."""
         if tipo == "textos":
-            return self._manual("textos", ja) or self.cache["textos"].get(ja, "")
+            return self._manual("textos", ja) or self._srv("textos", ja) or self.cache["textos"].get(ja, "")
         if tipo == "rasgos":
             return self._manual("rasgos", ja) or self._nombre_o_rasgo(ja)
-        return self.nombre(ja) if (self._manual("nombres", ja) or self.glosario.nombre(ja)
-                                   or ja in self.cache["nombres"]) else ""
+        return self.nombre(ja) if (self._manual("nombres", ja) or self._sin_manual_nombre(ja)) else ""
 
     def es_manual(self, tipo: str, ja: str) -> bool:
         return ja in self.cache["manual"][tipo]
@@ -271,10 +280,11 @@ class Traductor:
     def pendiente(self, cartas: list[dict]) -> int:
         """Caracteres japoneses que aún faltan por traducir (estimación de cuota)."""
         n = sum(len(x) for x in {c["nombre"]["ja"] for c in cartas} if x not in self.cache["nombres"]
-                and not self.glosario.nombre(x))
+                and x not in self.servidor["nombres"] and not self.glosario.nombre(x))
         n += sum(len(x) for x in {r for c in cartas for r in c.get("rasgos_ja", [])}
-                 if x not in self.cache["rasgos"] and not self.glosario.nombre(x))
-        n += sum(len(x) for x in {c["texto"].get("ja", "") for c in cartas} if x and x not in self.cache["textos"])
+                 if x not in self.cache["rasgos"] and x not in self.servidor["rasgos"] and not self.glosario.nombre(x))
+        n += sum(len(x) for x in {c["texto"].get("ja", "") for c in cartas}
+                 if x and x not in self.cache["textos"] and x not in self.servidor["textos"])
         return n
 
     def traducir_catalogo(self, cartas: list[dict], progreso=None, parar=lambda: False) -> bool:
@@ -290,23 +300,43 @@ class Traductor:
         return ok
 
     def _nombre_o_rasgo(self, ja: str) -> str:
-        return (self._manual("rasgos", ja) or self._manual("nombres", ja) or self.glosario.nombre(ja)
+        return (self._manual("rasgos", ja) or self._manual("nombres", ja) or self._srv("rasgos", ja)
+                or self._srv("nombres", ja) or self.glosario.nombre(ja)
                 or self.cache["nombres"].get(ja) or self.cache["rasgos"].get(ja) or ja)
 
     def aplicar(self, cartas: list[dict]):
         """Copia a cada carta lo que ya esté traducido (sin llamar a DeepL)."""
         for c in cartas:
             ja = c["nombre"]["ja"]
-            nom = self._manual("nombres", ja) or self.glosario.nombre(ja) or self.cache["nombres"].get(ja)
+            nom = self._manual("nombres", ja) or self._sin_manual_nombre(ja)
             if nom:
                 c["nombre"][self.idioma] = nom
             else:
                 c["nombre"].pop(self.idioma, None)
             tja = c["texto"].get("ja", "")
-            t = self._manual("textos", tja) or self.cache["textos"].get(tja)
+            t = self._manual("textos", tja) or self._srv("textos", tja) or self.cache["textos"].get(tja)
             if t:
                 c["texto"][self.idioma] = t
             else:
                 c["texto"].pop(self.idioma, None)
             if c.get("rasgos_ja"):
                 c.setdefault("rasgos", {})[self.idioma] = [self._nombre_o_rasgo(r) for r in c["rasgos_ja"]]
+
+    # --- administrador: lo que se sube al servidor
+    def publicacion(self, cartas: list[dict]) -> dict:
+        """Las traducciones vigentes de todas las cartas del catálogo, listas para publicar."""
+        out = {"nombres": {}, "rasgos": {}, "textos": {}}
+        for c in cartas:
+            ja = c["nombre"]["ja"]
+            v = self.traduccion_actual("nombres", ja)
+            if v and v != ja:
+                out["nombres"][ja] = v
+            for r in c.get("rasgos_ja", []):
+                v = self.traduccion_actual("rasgos", r)
+                if v and v != r:
+                    out["rasgos"][r] = v
+            t = c["texto"].get("ja", "")
+            v = self.traduccion_actual("textos", t) if t else ""
+            if v:
+                out["textos"][t] = v
+        return out

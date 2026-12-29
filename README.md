@@ -38,15 +38,18 @@ recorren entero en cada compilación, así que si un cambio en el motor rompe el
   oficial de cartas, y las imágenes a una carpeta de tu equipo (por defecto `imagenes/` en tu carpeta de datos).
   El botón «Descargar los mazos de ejemplo» baja CT-D10 y CT-D11, cuyos mazos ya vienen montados
   en `datos/mazos` con el recuento oficial de copias: con eso ya se juega con cartas reales.
-- **Traducción**: una clave de DeepL general y, si quieres, una distinta por idioma. Cada texto se
-  traduce una sola vez y queda en `datos/traducciones/<idioma>.json`. Los iconos del juego no se
-  mandan a DeepL (salen de `datos/glosario/terminos.json`) y los nombres propios se fijan en
-  `datos/glosario/nombres_<idioma>.csv`, que puedes editar. Toda la base de cartas son unos
-  165.000 caracteres japoneses por idioma.
+- **Traducción**: las traducciones llegan solas del servidor del proyecto al abrir la app; nadie
+  necesita una clave de DeepL. Solo el administrador traduce con DeepL (una clave general y, si
+  quiere, una por idioma) y las sube con «Publicar» (ver [servidor/LEEME.md](servidor/LEEME.md)).
+  Orden de prioridad de cada texto: tus correcciones personales → la traducción del servidor →
+  el glosario y la traducción automática propia. Los iconos del juego no se mandan a DeepL (salen
+  de `datos/glosario/terminos.json`) y los nombres propios se fijan en
+  `datos/glosario/nombres_<idioma>.csv`. Toda la base de cartas son unos 165.000 caracteres
+  japoneses por idioma.
 - **Traducciones** (menú): revisa y corrige a mano el nombre, los rasgos y el texto de cada
   carta, con la carta traducida al lado. Las correcciones se guardan en
-  `datos/traducciones/<idioma>.json` (apartado «manual»), mandan sobre DeepL y el glosario, no se
-  pierden al volver a traducir y se aplican a todas las cartas que comparten ese texto.
+  `datos/traducciones/<idioma>.json` (apartado «manual»), mandan sobre la traducción del servidor y la automática, no se
+  pierden con las actualizaciones y se aplican a todas las cartas que comparten ese texto.
   «Volver a la traducción automática» las deshace.
 - **Creador de mazos**: busca por nombre, ID, rasgo o texto; filtra por color, tipo, nivel y
   colección; controla 40 cartas y el máximo de copias por ID de reglas (las versiones paralelas
@@ -199,7 +202,9 @@ tests/          pruebas automáticas del motor: python -m pytest -q
 | Archivo | Qué es |
 | --- | --- |
 | `config.ini` | Idioma, carpeta de imágenes y preferencias. |
-| `config.ini` · sección `[deepl]` | Claves de DeepL. No compartas este archivo. |
+| `config.ini` · sección `[deepl]` | Claves de DeepL (solo el administrador). No compartas este archivo. |
+| `config.ini` · sección `[servidor]` | `url` del servidor de traducciones y, solo el administrador, `clave_publicar`. |
+| `datos/traducciones/servidor_<idioma>.json` | Copia local de las traducciones del servidor (se reemplaza sola). |
 | `datos/cartas.json` | Cartas descargadas y sus traducciones (no se distribuye). |
 | `imagenes/` | Imágenes descargadas (no se distribuyen). |
 | `mazos/` | Tus mazos. |
