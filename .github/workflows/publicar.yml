@@ -33,7 +33,7 @@ jobs:
         id: version
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.TOKEN_PUBLICAR || github.token }}
+          GH_TOKEN: ${{ vars.REPO_PUBLICO && secrets.TOKEN_PUBLICAR || github.token }}
         run: |
           $v = python -c "from core.version import VERSION; print(VERSION)"
           echo "version=$v" >> $env:GITHUB_OUTPUT
@@ -83,7 +83,7 @@ jobs:
         if: steps.version.outputs.nueva == 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.TOKEN_PUBLICAR || github.token }}
+          GH_TOKEN: ${{ vars.REPO_PUBLICO && secrets.TOKEN_PUBLICAR || github.token }}
           REPO_DESTINO: ${{ vars.REPO_PUBLICO || github.repository }}
         run: |
           $v = "${{ steps.version.outputs.version }}"
@@ -94,3 +94,17 @@ jobs:
           if ($env:REPO_DESTINO -eq "${{ github.repository }}") { $opts += @("--target", "${{ github.sha }}") }
           if ($notas) { $opts += @("--notes-file", $notas) } else { $opts += @("--notes", "Versión $v") }
           gh release create @opts
+
+      # Mientras el repositorio de código siga siendo público, la versión también se publica aquí,
+      # para que las instalaciones anteriores a la 0.23.1 (que buscan aquí) se actualicen.
+      - name: Publicar también en el repositorio de código
+        if: steps.version.outputs.nueva == 'true' && vars.REPO_PUBLICO != ''
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $vis = gh api "repos/${{ github.repository }}" --jq .visibility
+          if ($vis -ne "public") { echo "Repositorio de código privado: no hace falta."; exit 0 }
+          gh release create "v$v" "salida\SimuladorConan-Setup-$v.exe" "salida\SimuladorConan-Setup-$v.exe.sha256" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Versión $v" --notes "Versión $v (copia; las descargas están en ${{ vars.REPO_PUBLICO }})."
