@@ -17,6 +17,12 @@ jobs:
           DESTINO: karsa1412-codedesign/SimuladorConan
         run: |
           if [ -z "$GH_TOKEN" ]; then echo "::error::No existe el secreto TOKEN_PUBLICAR"; exit 1; fi
-          gh release create ensayo-token --repo "$DESTINO" --draft --title "Ensayo" --notes "Se borra solo."
-          gh release delete ensayo-token --repo "$DESTINO" --yes --cleanup-tag
+          # el mensaje de error de GitHub se muestra como anotación para poder verlo sin abrir el registro
+          quien=$(gh api user --jq .login 2>&1) || { echo "::error::El token no es válido: $quien"; exit 1; }
+          echo "::notice::Token de: $quien"
+          repo=$(gh api "repos/$DESTINO" --jq .full_name 2>&1) || { echo "::error::El token no ve $DESTINO: $repo"; exit 1; }
+          out=$(gh release create ensayo-token --repo "$DESTINO" --draft --title "Ensayo" --notes "Se borra solo." 2>&1) \
+            || { echo "::error::No puede crear versiones en $DESTINO: $out"; exit 1; }
+          out=$(gh release delete ensayo-token --repo "$DESTINO" --yes --cleanup-tag 2>&1) \
+            || { echo "::error::Creó la versión pero no pudo borrarla: $out"; exit 1; }
           echo "::notice::El token puede publicar en $DESTINO"
