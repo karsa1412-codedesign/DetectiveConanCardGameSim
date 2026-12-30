@@ -21,8 +21,11 @@ jobs:
           quien=$(gh api user --jq .login 2>&1) || { echo "::error::El token no es válido: $quien"; exit 1; }
           echo "::notice::Token de: $quien"
           repo=$(gh api "repos/$DESTINO" --jq .full_name 2>&1) || { echo "::error::El token no ve $DESTINO: $repo"; exit 1; }
+          gh release delete ensayo-token --repo "$DESTINO" --yes >/dev/null 2>&1 || true   # restos de un ensayo anterior
           out=$(gh release create ensayo-token --repo "$DESTINO" --draft --title "Ensayo" --notes "Se borra solo." 2>&1) \
             || { echo "::error::No puede crear versiones en $DESTINO: $out"; exit 1; }
-          out=$(gh release delete ensayo-token --repo "$DESTINO" --yes --cleanup-tag 2>&1) \
+          out=$(gh release delete ensayo-token --repo "$DESTINO" --yes 2>&1) \
             || { echo "::error::Creó la versión pero no pudo borrarla: $out"; exit 1; }
+          quedan=$(gh release list --repo "$DESTINO" --json tagName --jq '[.[] | select(.tagName == "ensayo-token")] | length')
+          [ "$quedan" = "0" ] || { echo "::error::Quedó el borrador del ensayo"; exit 1; }
           echo "::notice::El token puede publicar en $DESTINO"
