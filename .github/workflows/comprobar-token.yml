@@ -1,0 +1,22 @@
+# Comprueba que el secreto TOKEN_PUBLICAR puede publicar en el repositorio de descargas:
+# crea una versión en borrador y la borra. No deja nada publicado.
+name: Comprobar el token de publicación
+
+on:
+  push:
+    paths: [".github/workflows/comprobar-token.yml"]
+  workflow_dispatch:
+
+jobs:
+  token:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ensayo de publicación
+        env:
+          GH_TOKEN: ${{ secrets.TOKEN_PUBLICAR }}
+          DESTINO: karsa1412-codedesign/SimuladorConan
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::error::No existe el secreto TOKEN_PUBLICAR"; exit 1; fi
+          gh release create ensayo-token --repo "$DESTINO" --draft --title "Ensayo" --notes "Se borra solo."
+          gh release delete ensayo-token --repo "$DESTINO" --yes --cleanup-tag
+          echo "::notice::El token puede publicar en $DESTINO"
